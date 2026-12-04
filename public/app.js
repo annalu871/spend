@@ -622,6 +622,38 @@ function acctLabel(a) {
   return bank && !a.name.toLowerCase().startsWith(bank.toLowerCase()) ? `${a.org} ${a.name}` : a.name;
 }
 
+// swap a row's name for a text box; Enter or leaving the box saves, Escape cancels
+function editName(btn, id) {
+  const t = S.data.transactions.find((x) => x.id === id);
+  if (!t) return;
+  const field = t.item ? 'item' : 'store';
+  const row = document.createElement('div');
+  row.className = btn.className + ' editing';
+  row.innerHTML = btn.innerHTML;
+  btn.replaceWith(row);
+  const inp = document.createElement('input');
+  inp.className = 'name-edit'; inp.value = t[field] || t.raw || ''; inp.maxLength = 200;
+  inp.setAttribute('aria-label', 'Name');
+  row.querySelector('.store').replaceWith(inp);
+  inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const v = inp.value.trim();
+    if (save && v && v !== (t[field] || '')) {
+      try { await api('/tx/' + id, { method: 'PATCH', body: { [field]: v } }); t[field] = v; toast('Renamed'); }
+      catch (err) { toast(err.message || 'Could not rename'); }
+    }
+    render();
+  };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') finish(false);
+  });
+  inp.addEventListener('blur', () => finish(true));
+}
+
 function rowHtml(t, showTab) {
   const c = catById(t.category_id);
   const pending = t.status === 'pending';
@@ -937,7 +969,14 @@ document.addEventListener('click', async (e) => {
       if (!confirm(`Hide ${ids.length} as not spending?`)) return;
       await api('/tx/bulk', { body: { ids, status: 'ignored' } }); S.sel = null; toast(`Hid ${ids.length}`); await load();
     }
-    else if (a === 'open') openSheet(S.data.transactions.find((t) => t.id === Number(el.dataset.id)));
+    else if (a === 'open') {
+      const id = Number(el.dataset.id);
+      const open = () => openSheet(S.data.transactions.find((t) => t.id === id));
+      // a double click / double tap on the name edits it in place; a single one still opens the sheet (after a short wait)
+      if (!e.target.closest('.store')) open();
+      else if (S.nameTap?.id === id) { clearTimeout(S.nameTap.timer); S.nameTap = null; editName(el, id); }
+      else { clearTimeout(S.nameTap?.timer); S.nameTap = { id, timer: setTimeout(() => { S.nameTap = null; open(); }, 280) }; }
+    }
     else if (a === 'confirm') {
       e.stopPropagation();
       const t = S.data.transactions.find((x) => x.id === Number(el.dataset.id));
@@ -1046,6 +1085,14 @@ document.addEventListener('change', async (e) => {
     await api('/categories/' + e.target.dataset.id, { method: 'PATCH', body: { name } }).catch((err) => toast(err.message));
     catById(Number(e.target.dataset.id)).name = name.toLowerCase(); toast('Renamed');
   }
+});
+// Enter in any one-line field of a sheet saves it (same as tapping Save / Log it / Add trip)
+document.getElementById('sheet-root').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.target.tagName !== 'INPUT' || /^(file|checkbox|radio|button)$/.test(e.target.type)) return;
+  const save = e.currentTarget.querySelector('[data-act=save]');
+  if (!save || save.disabled) return;
+  e.preventDefault();
+  save.click();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('#sheet-root').innerHTML = ''; if (S.focus) { S.focus = null; render(); } return; }

@@ -299,3 +299,10 @@ span.chip { cursor: default; }
   input, select, textarea, .input, .coach-in input { font-size: 16px; }
   .amount-input { font-size: 30px; }
 }
+
+/* double-click a name to rename it in place */
+.row { touch-action: manipulation; }
+.row .store { -webkit-user-select: none; user-select: none; }
+.row.editing .name-edit { flex: 1; min-width: 0; width: 100%; font: inherit; font-weight: 550; padding: 2px 6px; margin: -3px 0 -3px -7px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--card); outline: none; }
+@media (pointer: coarse) { .row.editing .name-edit { font-size: 16px; } }
