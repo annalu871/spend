@@ -1,0 +1,430 @@
+// ---------- tiny helpers ----------
+const TABS = [
+  { id: 'spaces', label: 'spaces', ic: '◻︎', hint: 'things' },
+  { id: 'moments', label: 'moments', ic: '◇', hint: 'meals, ubers, shows' },
+  { id: 'longterm', label: 'long term', ic: '○', hint: 'trips, medical, gusto, rent' },
+];
+const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const money = (c, cents = true) => {
+  const v = (c || 0) / 100;
+  const whole = Math.abs(v % 1) < 0.005;
+  return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: cents && !whole ? 2 : 0, maximumFractionDigits: cents && !whole ? 2 : 0 });
+};
+const shortDate = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const today = () => new Date().toLocaleDateString('en-CA');
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2400);
+}
+async function api(path, opts = {}) {
+  const res = await fetch('/api' + path, {
+    method: opts.method || (opts.body ? 'POST' : 'GET'),
+    headers: opts.body ? { 'content-type': 'application/json' } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/login') { renderLogin(); throw new Error('signed out'); }
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+
+// ---------- state ----------
+const now = new Date();
+const S = { data: null, view: localStorage.view || 'spaces', mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null };
+const cats = () => S.data.categories;
+const catById = (id) => cats().find((c) => c.id === id);
+const catsFor = (tab) => cats().filter((c) => c.tab === tab);
+
+function inPeriod(d) {
+  if (S.mode === 'all') return true;
+  const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)) - 1;
+  return S.mode === 'year' ? y === S.y : y === S.y && m === S.m;
+}
+function periodLabel() {
+  return S.mode === 'all' ? 'all time' : S.mode === 'year' ? String(S.y) : `${MONTHS[S.m]} ${S.y}`;
+}
+function step(dir) {
+  if (S.mode === 'year') S.y += dir;
+  else if (S.mode === 'month') { S.m += dir; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; } }
+  render();
+}
+
+async function load() {
+  S.data = await api('/state');
+  render();
+}
+
+// ---------- views ----------
+function render() {
+  if (!S.data) return;
+  const pending = S.data.transactions.filter((t) => t.status === 'pending');
+  const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : viewTab(S.view);
+  $('#app').innerHTML = `
+    <div class="wrap">${body}</div>
+    ${S.view === 'settings' ? '' : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
+    <nav class="tabs"><div class="in">
+      ${TABS.map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${t.label}</button>`).join('')}
+      <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="badge">${pending.length}</span>` : ''}</button>
+      <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
+    </div></nav>`;
+}
+
+function periodBar() {
+  return `<div class="row-flex" style="justify-content:space-between;margin-bottom:12px">
+    <div class="modes">${['month', 'year', 'all'].map((m) => `<button data-act="mode" data-m="${m}" class="${S.mode === m ? 'on' : ''}">${m}</button>`).join('')}</div>
+    <div class="period">${S.mode === 'all' ? '' : '<button data-act="step" data-d="-1" aria-label="Previous">‹</button>'}
+      <span class="label">${periodLabel()}</span>
+      ${S.mode === 'all' ? '' : '<button data-act="step" data-d="1" aria-label="Next">›</button>'}</div>
+  </div>`;
+}
+
+function viewTab(tab) {
+  const meta = TABS.find((t) => t.id === tab);
+  const all = S.data.transactions.filter((t) => t.tab === tab && inPeriod(t.date));
+  const confirmed = all.filter((t) => t.status === 'confirmed');
+  const pendingAmt = all.filter((t) => t.status === 'pending').reduce((a, t) => a + t.amount, 0);
+  const total = confirmed.reduce((a, t) => a + t.amount, 0);
+  const rated = confirmed.filter((t) => t.rating != null);
+  const avg = rated.length ? rated.reduce((a, t) => a + t.rating, 0) / rated.length : null;
+
+  const byCat = new Map();
+  for (const t of confirmed) byCat.set(t.category_id, (byCat.get(t.category_id) || 0) + t.amount);
+  const list = S.cat == null ? all : all.filter((t) => (S.cat === 'none' ? t.category_id == null : t.category_id === S.cat));
+
+  return `
+    <div class="top"><h1>${meta.label}</h1></div>
+    ${periodBar()}
+    <div class="summary">
+      <div class="total num">${money(total, false)}<small>${meta.hint}${pendingAmt ? ` · +${money(pendingAmt, false)} to review` : ''}</small></div>
+      <div class="worth">worth it<b class="num">${avg == null ? '–' : avg.toFixed(1)}<span style="color:var(--faint);font-weight:400">/3</span></b></div>
+    </div>
+    <div class="chips">
+      <button class="chip ${S.cat == null ? 'on' : ''}" data-act="cat" data-c="">all</button>
+      ${catsFor(tab).map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${money(byCat.get(c.id) || 0, false)}</span></button>`).join('')}
+      ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${money(byCat.get(null), false)}</span></button>` : ''}
+      <button class="chip add" data-act="addcat" data-tab="${tab}">+ category</button>
+    </div>
+    ${list.length ? grouped(list) : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
+}
+
+function viewInbox(pending) {
+  const guessed = pending.filter((t) => t.category_id != null || t.skip_suggested).length;
+  return `
+    <div class="top"><h1>to review</h1></div>
+    <p style="color:var(--muted);margin:-6px 0 16px;font-size:14px">Grey rows came in from your bank. Tap ✓ to accept the guess, or tap the row to change it.</p>
+    ${guessed ? `<div class="banner"><span><b>${guessed}</b> have a guess</span><button class="btn small" data-act="confirmall">Accept all guesses</button></div>` : ''}
+    ${pending.length ? grouped(pending, true) : '<div class="empty">All caught up.</div>'}`;
+}
+
+function grouped(list, showTab = false) {
+  const groups = new Map();
+  for (const t of list) {
+    const k = t.date.slice(0, 7);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  return [...groups].map(([k, rows]) => {
+    const sum = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
+    return `<div class="month-h"><span>${MONTHS[Number(k.slice(5)) - 1]} ${k.slice(0, 4)}</span><span class="num">${sum ? money(sum, false) : ''}</span></div>
+      <div class="list">${rows.map((t) => rowHtml(t, showTab)).join('')}</div>`;
+  }).join('');
+}
+
+function rowHtml(t, showTab) {
+  const c = catById(t.category_id);
+  const pending = t.status === 'pending';
+  let tag = '';
+  if (pending && t.skip_suggested) tag = '<span class="tag">not spending?</span>';
+  else if (c) tag = `<span class="tag">${showTab ? esc(TABS.find((x) => x.id === c.tab).label) + ' · ' : ''}${esc(c.name)}${pending ? '?' : ''}</span>`;
+  else if (pending) tag = '<span class="tag">needs a category</span>';
+  const sub = [t.item, t.note].filter(Boolean).join(' · ');
+  const right = pending
+    ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Confirm">✓</span>`
+    : t.rating != null ? `<span class="rate r${t.rating}" title="${RATINGS[t.rating][1]}">${t.rating}</span>` : '<span class="rate none" title="not rated">·</span>';
+  return `<button class="row ${pending ? 'pending' : ''}" data-act="open" data-id="${t.id}">
+    <span class="d num">${shortDate(t.date)}</span>
+    <span class="main"><div class="store">${esc(t.store || t.raw || '—')}</div><div class="sub">${tag}${esc(sub)}</div></span>
+    <span class="right"><span class="amount num">${money(t.amount)}</span>${right}</span>
+  </button>`;
+}
+
+function viewSettings() {
+  const d = S.data;
+  const accts = d.accounts.length
+    ? d.accounts.map((a) => `<div class="acct"><div>${esc(a.org)} <span>· ${esc(a.name)}</span></div><b class="num">${money(a.balance, false)}</b></div>`).join('')
+    : '';
+  return `
+    <div class="top"><h1>settings</h1></div>
+    <div class="section">
+      <h3>Bank accounts</h3>
+      ${d.connected ? `
+        <p>Connected through SimpleFIN. New purchases come in once a day as grey rows${d.lastSync ? ` · last synced ${new Date(d.lastSync).toLocaleString()}` : ''}.</p>
+        ${accts}
+        <div class="row-flex" style="margin-top:12px"><button class="btn small" data-act="sync">Sync now</button>
+        <button class="btn small ghost" data-act="disconnect">Disconnect</button></div>` : `
+        <p>1. Go to <a href="https://beta-bridge.simplefin.org" target="_blank" rel="noopener">SimpleFIN Bridge</a>, sign up, and link Chase, Bank of America and Vanguard.<br>
+        2. Click <b>New connection</b> there to get a setup token.<br>3. Paste the token here. It only works once.</p>
+        <textarea class="input" id="sf-token" rows="3" placeholder="paste setup token"></textarea>
+        <div style="margin-top:10px"><button class="btn" data-act="connect">Connect</button></div>`}
+    </div>
+    <div class="section">
+      <h3>Categories</h3>
+      <p>Rename or remove categories in each tab. Removing one keeps its purchases, just uncategorized.</p>
+      ${TABS.map((t) => `<div class="cattab">${t.label}</div>
+        ${catsFor(t.id).map((c) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
+          <button class="x" data-act="delcat" data-id="${c.id}" aria-label="Remove ${esc(c.name)}">×</button></div>`).join('')}
+        <button class="chip add" data-act="addcat" data-tab="${t.id}">+ add</button>`).join('')}
+    </div>
+    <div class="section">
+      <h3>Import from your spreadsheet</h3>
+      <p>In Google Sheets, open a tab and choose File → Download → CSV, then pick it here. Columns like date, store, item, $, category, and "worth it" are found automatically. Imported rows count as confirmed and teach the auto-categorizer.</p>
+      <div class="grid2">
+        <div><label class="f">into tab</label><select class="input" id="imp-tab">${TABS.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select></div>
+        <div><label class="f">category</label><select class="input" id="imp-cat"></select></div>
+      </div>
+      <label class="f">year for dates without one</label><input class="input num" id="imp-year" value="${new Date().getFullYear()}" inputmode="numeric">
+      <div style="margin-top:12px"><input type="file" id="imp-file" accept=".csv,text/csv"></div>
+      <div id="imp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
+    </div>
+    <div class="section"><button class="btn ghost small" data-act="logout">Sign out</button></div>`;
+}
+
+// ---------- edit / new sheet ----------
+function openSheet(t) {
+  const isNew = !t;
+  const pending = t?.status === 'pending';
+  const f = isNew
+    ? { date: today(), store: '', item: '', amount: '', tab: TABS.some((x) => x.id === S.view) ? S.view : 'spaces', category_id: typeof S.cat === 'number' ? S.cat : null, rating: null, note: '' }
+    : { ...t, amount: (t.amount / 100).toFixed(2), tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
+
+  const root = $('#sheet-root');
+  const draw = () => {
+    root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
+      <div class="grab"></div>
+      <h2>${isNew ? 'Log a purchase' : pending ? 'Review' : 'Edit'}</h2>
+      ${t?.raw ? `<div class="rawdesc">${esc(t.raw)}</div>` : ''}
+      <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
+      <div class="grid2">
+        <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
+        <div><label class="f">date</label><input class="input" id="f-date" type="date" value="${esc(f.date)}"></div>
+      </div>
+      <label class="f">item</label><input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?">
+      <label class="f">tab</label>
+      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${x.label}</button>`).join('')}</div>
+      <label class="f">category</label>
+      <div class="seg" id="f-cat">${catsFor(f.tab).map((c) => `<button type="button" data-cat="${c.id}" class="${f.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}
+        <button type="button" data-newcat="1" style="border-style:dashed;color:var(--muted)">+ new</button></div>
+      <label class="f">worth it?</label>
+      <div class="seg rating" id="f-rate">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${v}<small>${l}</small></button>`).join('')}</div>
+      <label class="f">note</label><input class="input" id="f-note" value="${esc(f.note)}" placeholder="optional">
+      <div class="actions">
+        <button class="btn" data-act="save">${isNew ? 'Log it' : pending ? 'Confirm' : 'Save'}</button>
+        ${pending ? '<button class="btn ghost" data-act="skip" title="Transfers, card payments, etc.">Not spending</button>' : ''}
+        ${!isNew && !pending ? '<button class="btn danger" data-act="delete">Delete</button>' : ''}
+      </div>
+    </div></div>`;
+  };
+  const grab = () => {
+    f.amount = $('#f-amount').value.replace(/[^0-9.]/g, '');
+    f.store = $('#f-store').value.trim(); f.item = $('#f-item').value.trim();
+    f.date = $('#f-date').value; f.note = $('#f-note').value.trim();
+  };
+  draw();
+  if (isNew) setTimeout(() => $('#f-amount')?.focus(), 50);
+
+  root.onclick = async (e) => {
+    const b = e.target.closest('button, .scrim');
+    if (!b) return;
+    if (b.classList.contains('scrim') && e.target !== b) return;
+    if (b.dataset.act === 'close') return close();
+    grab();
+    if (b.dataset.tab) { if (f.tab !== b.dataset.tab) f.category_id = null; f.tab = b.dataset.tab; return draw(); }
+    if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); return draw(); }
+    if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
+    if (b.dataset.newcat) {
+      const name = prompt(`New category in ${TABS.find((x) => x.id === f.tab).label}:`);
+      if (!name?.trim()) return;
+      const c = await api('/categories', { body: { tab: f.tab, name } });
+      S.data.categories.push(c); f.category_id = c.id; return draw();
+    }
+    try {
+      if (b.dataset.act === 'save') {
+        const amount = Math.round(parseFloat(f.amount) * 100);
+        if (!amount && amount !== 0 || Number.isNaN(amount)) return toast('Add an amount');
+        if (!f.date) return toast('Add a date');
+        const payload = { date: f.date, store: f.store, item: f.item, amount, tab: f.tab, category_id: f.category_id, rating: f.rating, note: f.note };
+        if (isNew) await api('/tx', { body: payload });
+        else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
+        toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');
+      } else if (b.dataset.act === 'skip') {
+        await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } });
+        toast('Hidden · will skip ones like it');
+      } else if (b.dataset.act === 'delete') {
+        if (!confirm('Delete this purchase?')) return;
+        await api('/tx/' + t.id, { method: 'DELETE' });
+        toast('Deleted');
+      } else return;
+      close(); await load();
+    } catch (err) { toast(err.message); }
+  };
+  function close() { root.innerHTML = ''; root.onclick = null; }
+}
+
+// ---------- CSV import ----------
+function parseCSV(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+const SYNONYMS = { travel: 'trips', trip: 'trips', dog: 'gusto', food: 'meals', uber: 'ubers', show: 'shows', hobby: 'hobby' };
+function buildImport(text, tab, fixedCat, defYear) {
+  const rows = parseCSV(text);
+  const hi = rows.findIndex((r) => r.some((c) => /^\s*date\s*$/i.test(c)));
+  if (hi < 0) return { error: 'Could not find a header row with a "date" column.' };
+  const H = rows[hi].map((h) => h.trim().toLowerCase());
+  const col = (...tests) => { for (const t of tests) { const i = H.findIndex((h) => (t instanceof RegExp ? t.test(h) : h === t)); if (i >= 0) return i; } return -1; };
+  const C = {
+    year: col(/^ye/, 'yr'), date: col('date'), store: col('store', 'merchant', 'doctor', 'payee', 'where'),
+    item: col('item', /^reason/, 'description', 'what'), amount: col(/^paid/, '$', 'amount', 'cost', 'price'),
+    cat: col('category', 'type', 'subcategory'), rate: col(/worth/, 'mag', 'rating', 'score'), note: col(/^not/),
+  };
+  const out = []; const newCats = new Set(); let skipped = 0;
+  const tabCats = catsFor(tab);
+  const findCat = (name) => {
+    const n = name.replace(/^[^a-z]*\d+\.\s*/i, '').replace(/^[^a-z]+/i, '').trim().toLowerCase();
+    if (!n) return { n: '' };
+    const s = SYNONYMS[n] || n;
+    const hit = tabCats.find((c) => c.name === s) || cats().find((c) => c.name === s);
+    return hit ? { c: hit } : { n };
+  };
+  for (const r of rows.slice(hi + 1)) {
+    const get = (i) => (i >= 0 ? (r[i] || '').trim() : '');
+    const dm = get(C.date).match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/) || get(C.date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!dm) { if (r.some((c) => c.trim())) skipped++; continue; }
+    let y, mo, d;
+    if (get(C.date).includes('-')) [, y, mo, d] = dm.map(Number);
+    else { mo = Number(dm[1]); d = Number(dm[2]); y = dm[3] ? Number(dm[3].length === 2 ? '20' + dm[3] : dm[3]) : Number(get(C.year)) || defYear; }
+    const amt = parseFloat(get(C.amount).replace(/[^0-9.\-]/g, ''));
+    const rateRaw = get(C.rate).match(/^[0-3]$/);
+    let tabFor = tab, catId = null, note = get(C.note);
+    if (fixedCat) { catId = fixedCat; if (get(C.cat)) note = [get(C.cat).replace(/^[^a-z]+/i, ''), note].filter(Boolean).join(' · '); }
+    else if (get(C.cat)) {
+      const m = findCat(get(C.cat));
+      if (m.c) { catId = m.c.id; tabFor = m.c.tab; } else if (m.n) { newCats.add(m.n); catId = 'new:' + m.n; }
+    }
+    out.push({ date: `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, store: get(C.store), item: get(C.item),
+      amount: Number.isNaN(amt) ? 0 : Math.round(amt * 100), tab: tabFor, category_id: catId, rating: rateRaw ? Number(rateRaw[0]) : null, note });
+  }
+  return { rows: out, newCats: [...newCats], skipped };
+}
+async function runImport(file) {
+  const prev = $('#imp-preview');
+  const tab = $('#imp-tab').value, fixed = Number($('#imp-cat').value) || null, year = Number($('#imp-year').value) || new Date().getFullYear();
+  const res = buildImport(await file.text(), tab, fixed, year);
+  if (res.error) { prev.textContent = res.error; return; }
+  const total = res.rows.reduce((a, r) => a + r.amount, 0);
+  prev.innerHTML = `Found <b>${res.rows.length}</b> purchases (${money(total, false)})${res.skipped ? `, skipping ${res.skipped} rows without a date` : ''}.
+    ${res.newCats.length ? `<br>New categories in ${esc(TABS.find((t) => t.id === tab).label)}: ${res.newCats.map(esc).join(', ')}` : ''}
+    <div style="margin-top:10px"><button class="btn small" id="imp-go">Import</button></div>`;
+  $('#imp-go').onclick = async () => {
+    try {
+      const ids = {};
+      for (const n of res.newCats) { const c = await api('/categories', { body: { tab, name: n } }); ids['new:' + n] = c.id; }
+      const rows = res.rows.map((r) => ({ ...r, category_id: typeof r.category_id === 'string' ? ids[r.category_id] : r.category_id }));
+      const out = await api('/import', { body: { rows } });
+      toast(`Imported ${out.imported}`); await load();
+    } catch (e) { toast(e.message); }
+  };
+}
+function fillImportCats() {
+  const sel = $('#imp-cat'); if (!sel) return;
+  sel.innerHTML = '<option value="">from the file</option>' + catsFor($('#imp-tab').value).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+}
+
+// ---------- events ----------
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.closest('#sheet-root')) return;
+  const a = el.dataset.act;
+  try {
+    if (a === 'view') { S.view = el.dataset.v; S.cat = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
+    else if (a === 'mode') { S.mode = el.dataset.m; render(); }
+    else if (a === 'step') step(Number(el.dataset.d));
+    else if (a === 'cat') { const c = el.dataset.c; S.cat = c === '' ? null : c === 'none' ? 'none' : Number(c); render(); }
+    else if (a === 'new') openSheet(null);
+    else if (a === 'open') openSheet(S.data.transactions.find((t) => t.id === Number(el.dataset.id)));
+    else if (a === 'confirm') {
+      e.stopPropagation();
+      const t = S.data.transactions.find((x) => x.id === Number(el.dataset.id));
+      if (t.skip_suggested) { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } }); toast('Hidden'); }
+      else if (t.category_id == null) return openSheet(t);
+      else { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'confirmed' } }); toast(`Confirmed · ${catById(t.category_id).name}`); }
+      await load();
+    }
+    else if (a === 'confirmall') { await api('/tx/confirm-all', { body: {} }); toast('Accepted'); await load(); }
+    else if (a === 'addcat') {
+      const tab = el.dataset.tab;
+      const name = prompt(`New category in ${TABS.find((t) => t.id === tab).label}:`);
+      if (name?.trim()) { await api('/categories', { body: { tab, name } }); await load(); if (S.view === 'settings') fillImportCats(); }
+    }
+    else if (a === 'delcat') {
+      const c = catById(Number(el.dataset.id));
+      if (confirm(`Remove "${c.name}"? Its purchases stay, uncategorized.`)) { await api('/categories/' + c.id, { method: 'DELETE' }); await load(); fillImportCats(); }
+    }
+    else if (a === 'connect') {
+      const token = $('#sf-token').value.trim();
+      if (!token) return toast('Paste your setup token first');
+      el.disabled = true; el.textContent = 'Connecting…';
+      const r = await api('/simplefin/connect', { body: { token } });
+      if (r.error) throw new Error(r.error);
+      toast(`Connected · ${r.seen} transactions found`); await load(); fillImportCats();
+    }
+    else if (a === 'sync') {
+      el.disabled = true; el.textContent = 'Syncing…';
+      const r = await api('/sync', { body: {} });
+      if (r.error) throw new Error(r.error);
+      toast(r.errors?.length ? r.errors.join(' ') : 'Synced'); await load(); fillImportCats();
+    }
+    else if (a === 'disconnect') {
+      if (confirm('Disconnect SimpleFIN? Your saved purchases stay.')) { await api('/simplefin/disconnect', { body: {} }); await load(); fillImportCats(); }
+    }
+    else if (a === 'logout') { await api('/logout', { body: {} }); renderLogin(); }
+  } catch (err) { if (err.message !== 'signed out') toast(err.message); render(); if (S.view === 'settings') fillImportCats(); }
+});
+document.addEventListener('change', async (e) => {
+  if (e.target.id === 'imp-tab') fillImportCats();
+  if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
+  if (e.target.dataset.act === 'renamecat') {
+    const name = e.target.value.trim(); if (!name) return;
+    await api('/categories/' + e.target.dataset.id, { method: 'PATCH', body: { name } }).catch((err) => toast(err.message));
+    catById(Number(e.target.dataset.id)).name = name.toLowerCase(); toast('Renamed');
+  }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#sheet-root').innerHTML = ''; });
+
+// ---------- login ----------
+function renderLogin() {
+  $('#sheet-root').innerHTML = '';
+  $('#app').innerHTML = `<form class="login" id="login"><h1>spend</h1>
+    <input class="input" type="password" id="pw" placeholder="password" autocomplete="current-password" autofocus>
+    <button class="btn" type="submit">Open</button><div class="err" id="login-err"></div></form>`;
+  $('#login').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/login', { body: { password: $('#pw').value } }); await load(); if (S.view === 'settings') fillImportCats(); }
+    catch (err) { $('#login-err').textContent = err.message; }
+  };
+}
+
+load().then(() => { if (S.view === 'settings') fillImportCats(); }).catch(() => {});
