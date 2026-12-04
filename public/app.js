@@ -388,7 +388,7 @@ function rowHtml(t, showTab) {
   const pending = t.status === 'pending';
   let tag = '';
   if (pending && t.skip_suggested) tag = '<span class="tag">not spending?</span>';
-  else if (c) tag = `<span class="tag">${showTab ? esc(TABS.find((x) => x.id === c.tab).label) + ' · ' : ''}${esc(c.name)}${pending ? '?' : ''}</span>`;
+  else if (c) tag = `<span class="tag e${c.id % 8}">${showTab ? esc(TABS.find((x) => x.id === c.tab).label) + ' · ' : ''}${esc(c.name)}${pending ? '?' : ''}</span>`;
   else if (pending) tag = '<span class="tag">needs a category</span>';
   // item is the headline; the store moves to the line underneath (store alone if no item yet)
   const title = t.item || t.store || t.raw || '—';
@@ -399,7 +399,8 @@ function rowHtml(t, showTab) {
     : pending
     ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Confirm">✓</span>`
     : t.rating != null ? `<span class="rate r${t.rating}" title="${RATINGS[t.rating][1]}">${t.rating}</span>` : '<span class="rate none" title="not rated">·</span>';
-  return `<button class="row ${pending ? 'pending' : ''} ${picked ? 'picked' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
+  const meh = !pending && t.rating != null && t.rating <= 2;
+  return `<button class="row ${pending ? 'pending' : ''} ${picked ? 'picked' : ''} ${meh ? 'meh' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
     <span class="d num">${shortDate(t.date)}</span>
     <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc(sub)}</div></span>
     <span class="right"><span class="amount num">${show(t.amount)}</span>${right}</span>

@@ -200,3 +200,17 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .sortbar { display: flex; gap: 4px; margin: -4px 0 12px; font-size: 13px; }
 .sortbar button { background: none; border: 0; padding: 4px 8px; border-radius: 6px; color: var(--muted); font: inherit; cursor: pointer; }
 .sortbar button.on { color: var(--ink); background: var(--line, rgba(0,0,0,.06)); font-weight: 600; }
+
+/* earth-tone category tags */
+.tag.e0 { background: #e3e8d8; color: #55663a; } /* sage */
+.tag.e1 { background: #efe3d3; color: #8a5a32; } /* clay */
+.tag.e2 { background: #f1ebdc; color: #7d6b48; } /* beige */
+.tag.e3 { background: #dfe6d6; color: #3f5a3a; } /* moss */
+.tag.e4 { background: #eadfd2; color: #6e4b35; } /* walnut */
+.tag.e5 { background: #e9e8d2; color: #6b6a2e; } /* olive */
+.tag.e6 { background: #f0e4d6; color: #9a6a3f; } /* tan */
+.tag.e7 { background: #e2e5dc; color: #5c6455; } /* stone green */
+
+/* rated 2 or lower: soften the text */
+.row.meh .store { color: #6f6a62; }
+.row.meh .sub, .row.meh .amount, .row.meh .d { color: var(--faint); }
