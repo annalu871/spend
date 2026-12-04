@@ -1,9 +1,10 @@
 import { suggestExact, suggestWords, buildModel, storeKey, tokens } from './learn.js';
 
-const TABS = ['spaces', 'moments', 'longterm'];
+const TABS = ['spaces', 'moments', 'experiences', 'longterm'];
 const DEFAULT_CATEGORIES = {
   spaces: ['home', 'clothing', 'wellness', 'hobby', 'tech'],
   moments: ['meals', 'ubers', 'shows', 'hobbies', 'going out'],
+  experiences: ['concerts', 'classes', 'events'],
   longterm: ['trips', 'medical', 'gusto', 'rent'],
 };
 const SESSION_DAYS = 60;
@@ -136,7 +137,7 @@ Categories (id: name (group)):
 ${catList}
 skip: not real spending (moving money between their own accounts, paying off a credit card, investing).
 
-Groups: "spaces" is things for the home and body, "moments" is experiences and day-to-day spending, "longterm" is big ongoing costs.
+Groups: "spaces" is things for the home and body, "moments" is day-to-day spending (meals, rides, going out), "experiences" is things to do (shows, concerts, classes, events, tickets), "longterm" is big ongoing costs.
 Judge by what was bought when the item is given; the store alone can mislead. Follow how they sorted earlier purchases from the same or similar stores.
 ${examples ? `How they sorted earlier purchases:\n${examples}\n` : ''}${notes.length ? `\nTheir own instructions. These come first: follow them over everything above.\n${notes.map((n) => `- ${n}`).join('\n')}\n` : ''}
 Reply with only a JSON array, one object per purchase, no other text: [{"n":1,"c":6}]. "c" is a category id, "skip", or null if you really can't tell.`;

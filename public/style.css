@@ -286,3 +286,16 @@ span.chip { cursor: default; }
 .venmo-list > div { display: flex; justify-content: space-between; gap: 10px; }
 /* keyboard rating */
 .row.kfocus { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 10px; }
+
+.menu-scrim { position: fixed; inset: 0; z-index: 29; }
+.menupop { position: fixed; z-index: 31; right: max(12px, calc(50% - 298px)); bottom: calc(64px + env(safe-area-inset-bottom)); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.12); padding: 6px; min-width: 190px; display: flex; flex-direction: column; }
+.menupop button { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 10px; font-size: 15px; color: var(--ink); text-align: left; }
+.menupop button .ic { width: 20px; display: grid; place-items: center; color: var(--muted); }
+.menupop button.on { background: var(--faint, #eee); font-weight: 600; }
+.menupop button .cnt { margin-left: auto; background: var(--ink); color: var(--bg); font-size: 11px; border-radius: 999px; padding: 1px 7px; font-weight: 600; }
+
+/* iOS zooms into any field under 16px when it's focused; keep fields at 16px on touch screens */
+@media (pointer: coarse) {
+  input, select, textarea, .input, .coach-in input { font-size: 16px; }
+  .amount-input { font-size: 30px; }
+}

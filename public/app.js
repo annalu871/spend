@@ -1,11 +1,13 @@
 // ---------- tiny helpers ----------
-// tab icons: lightbulb, party face, sprout; drawn in currentColor so they follow the tab's on/off colour
+// tab icons: lightbulb, toothbrush, party hat, sprout; drawn in currentColor so they follow the tab's on/off colour
 const svg = (d) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const TABS = [
   { id: 'spaces', label: 'spaces', hint: 'things',
     ic: svg('<path d="M12 3.5a5.5 5.5 0 0 0-3 10.1V16h6v-2.4a5.5 5.5 0 0 0-3-10.1z"/><path d="M10 19.5h4"/><path d="M12 7.5a2 2 0 0 0-2 2"/>') },
   { id: 'moments', label: 'moments', hint: 'meals, ubers, shows',
-    ic: svg('<circle cx="11" cy="14" r="7"/><path d="M12.6 7.2 18.6 2l-1.7 8"/><path d="M7.7 12.6c.6-.7 1.4-.7 2 0M12.2 12.6c.6-.7 1.4-.7 2 0"/><path d="M8.6 16.4c1.4 1.2 3.4 1.2 4.8 0"/><path d="M4 4.2v.4M7 2.4l.6.6M21 7l.5.3"/>') },
+    ic: svg('<g transform="rotate(-35 12 12)"><rect x="2" y="13.5" width="20" height="4" rx="2"/><path d="M14.5 13.5V8.5M17.5 13.5V8.5M20.5 13.5V8.5"/></g>') },
+  { id: 'experiences', label: 'experiences', hint: 'shows, classes, events',
+    ic: svg('<path d="M12 6 6 21h12z"/><circle cx="12" cy="3.5" r="1.5"/><path d="M8.6 14.5h6.8M7.4 18h9.2"/><path d="M3.5 8l.5.5M20 7.5l.5-.5M19.5 12h.5M4 13h.5"/>') },
   { id: 'longterm', label: 'long term', hint: 'trips, medical, gusto, rent',
     ic: svg('<path d="M12 20v-7"/><path d="M12 13c-.5-3.5-3-5.5-6.5-5 .3 3.4 2.8 5.3 6.5 5z"/><path d="M12 11c.4-3.6 3-6 6.8-5.6-.3 3.7-3 5.8-6.8 5.6z"/><path d="M7 20.5c3-1 7-1 10 0"/>') },
 ];
@@ -17,6 +19,8 @@ const applyTabNames = (names = {}) => TABS.forEach((t) => {
   t.hint = n.hint ?? TAB_DEFAULTS[t.id].hint;
 });
 const TRIP_IC = svg('<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>');
+const MENU_VIEWS = ['inbox', 'trips', 'returns', 'settings'];
+const MENU_LABELS = { inbox: 'to review', trips: 'trips', returns: 'returns', settings: 'settings' };
 const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -416,21 +420,25 @@ function render() {
     ${S.view === 'settings' || S.view === 'returns' || (S.view === 'trips' && !(S.trip && tripById(S.trip))) ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
     <nav class="tabs"><div class="in">
       ${TABS.map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
+      <button data-act="menu" class="${MENU_VIEWS.includes(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${MENU_VIEWS.includes(S.view) ? esc(MENU_LABELS[S.view]) : 'more'}${pending.length + openReturns ? `<span class="badge">${pending.length + openReturns}</span>` : ''}</button>
+    </div></nav>
+    ${S.menu ? `<div class="menu-scrim" data-act="menuclose"></div><div class="menupop" role="menu">
+      <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="cnt">${pending.length}</span>` : ''}</button>
       <button data-act="view" data-v="trips" class="${S.view === 'trips' ? 'on' : ''}"><span class="ic">${TRIP_IC}</span>trips</button>
-      <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="badge">${pending.length}</span>` : ''}</button>
-      <button data-act="view" data-v="returns" class="${S.view === 'returns' ? 'on' : ''}"><span class="ic">↩︎</span>returns${openReturns ? `<span class="badge">${openReturns}</span>` : ''}</button>
+      <button data-act="view" data-v="returns" class="${S.view === 'returns' ? 'on' : ''}"><span class="ic">↩︎</span>returns${openReturns ? `<span class="cnt">${openReturns}</span>` : ''}</button>
       <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
-    </div></nav>`;
+    </div>` : ''}`;
   const sa = $('[data-act=selall]');
   if (sa) { const ids = visibleIds(); sa.textContent = ids.length && ids.every((id) => S.sel.has(id)) ? 'none' : 'all'; }
 }
 
 function periodBar() {
-  return `<div class="row-flex" style="justify-content:space-between;margin-bottom:12px">
-    <div class="modes">${['month', 'year', 'all'].map((m) => `<button data-act="mode" data-m="${m}" class="${S.mode === m ? 'on' : ''}">${m}</button>`).join('')}</div>
-    <div class="period">${S.mode === 'all' ? '' : '<button data-act="step" data-d="-1" aria-label="Previous">‹</button>'}
+  // month / year / all lives in settings now; the tab only keeps the ‹ period › stepper
+  if (S.mode === 'all') return '';
+  return `<div class="row-flex" style="margin:-8px 0 6px -8px">
+    <div class="period"><button data-act="step" data-d="-1" aria-label="Previous">‹</button>
       <span class="label">${periodLabel()}</span>
-      ${S.mode === 'all' ? '' : '<button data-act="step" data-d="1" aria-label="Next">›</button>'}</div>
+      <button data-act="step" data-d="1" aria-label="Next">›</button></div>
   </div>`;
 }
 
@@ -652,6 +660,11 @@ function viewSettings() {
     : '';
   return `
     <div class="top"><h1>settings</h1></div>
+    <div class="section">
+      <h3>Show totals by</h3>
+      <p>Applies to every tab. Use ‹ › on a tab to move between periods.</p>
+      <div class="modes">${['month', 'year', 'all'].map((m) => `<button data-act="mode" data-m="${m}" class="${S.mode === m ? 'on' : ''}">${m === 'all' ? 'all time' : m}</button>`).join('')}</div>
+    </div>
     <div class="section">
       <h3>Bank accounts</h3>
       ${d.connected ? `
@@ -888,7 +901,9 @@ document.addEventListener('click', async (e) => {
     if (a === 'trip') { S.trip = el.dataset.id ? Number(el.dataset.id) : null; S.sel = null; render(); window.scrollTo(0, 0); return; }
     if (a === 'newtrip') { openTripSheet(null); return; }
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
-    if (a === 'view') { if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
+    if (a === 'menu') { S.menu = !S.menu; render(); }
+    else if (a === 'menuclose') { S.menu = false; render(); }
+    else if (a === 'view') { S.menu = false; if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; localStorage.mode = S.mode; render(); }
     else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
     else if (a === 'step') step(Number(el.dataset.d));

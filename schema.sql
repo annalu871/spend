@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS categories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tab TEXT NOT NULL,            -- spaces | moments | longterm
+  tab TEXT NOT NULL,            -- spaces | moments | experiences | longterm
   name TEXT NOT NULL,
   sort INTEGER NOT NULL DEFAULT 0
 );
