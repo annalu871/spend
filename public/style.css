@@ -217,16 +217,16 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 
 /* compact one-line rows */
 .row { padding: 5px 12px; gap: 8px; grid-template-columns: 34px 1fr auto; }
-.row .d { font-size: 11px; }
+.row .d { font-size: 10px; }
 .row .main { display: flex; align-items: baseline; gap: 8px; }
-.row .store { flex: 0 1 auto; font-size: 14px; }
-.row .sub { flex: 1 1 0; margin-top: 0; font-size: 12px; }
-.row .amount { font-size: 14px; }
+.row .store { flex: 0 1 auto; font-size: 13px; }
+.row .sub { flex: 1 1 0; margin-top: 0; font-size: 11px; }
+.row .amount { font-size: 13px; }
 .row .right { gap: 8px; }
 .row .rate { width: 18px; height: 18px; font-size: 11px; }
 .row .confirm { width: 22px; height: 22px; font-size: 12px; }
 .row .pick { width: 18px; height: 18px; font-size: 11px; }
-.tag { font-size: 10px; padding: 0 6px; }
+.tag { font-size: 9.5px; padding: 0 6px; }
 .month-h { margin: 12px 4px 4px; }
 .sortbar .min { margin-left: auto; }
 .row.meh { background: #f3f1ec; }
