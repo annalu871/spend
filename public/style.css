@@ -195,3 +195,8 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .sheet.qr { text-align: center; }
 .qr-img { display: block; max-width: 100%; width: 320px; margin: 12px auto; background: #fff; padding: 12px; border-radius: 12px; image-rendering: pixelated; }
 .muted { color: var(--muted); }
+
+/* sort */
+.sortbar { display: flex; gap: 4px; margin: -4px 0 12px; font-size: 13px; }
+.sortbar button { background: none; border: 0; padding: 4px 8px; border-radius: 6px; color: var(--muted); font: inherit; cursor: pointer; }
+.sortbar button.on { color: var(--ink); background: var(--line, rgba(0,0,0,.06)); font-weight: 600; }

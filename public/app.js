@@ -56,7 +56,7 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view || 'spaces', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', sel: null, mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null };
+const S = { data: null, view: localStorage.view || 'spaces', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', sel: null, mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new' };
 const cats = () => S.data.categories;
 const catById = (id) => cats().find((c) => c.id === id);
 const catsFor = (tab) => cats().filter((c) => c.tab === tab);
@@ -260,7 +260,20 @@ function viewTab(tab) {
       ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="${tab}">+ category</button>
     </div>
-    ${list.length ? grouped(list) : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
+    ${list.length ? sortBar() + sortedList(list) : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
+}
+
+const SORTS = [['new', 'newest'], ['cost', 'highest cost'], ['worth', 'most worth it']];
+function sortBar() {
+  return `<div class="sortbar">${SORTS.map(([v, l]) => `<button class="${S.sort === v ? 'on' : ''}" data-act="sort" data-s="${v}">${l}</button>`).join('')}</div>`;
+}
+function sortedList(list) {
+  const newest = (a, b) => b.date.localeCompare(a.date) || b.id - a.id;
+  if (S.sort === 'new') return grouped([...list].sort(newest));
+  const key = S.sort === 'cost'
+    ? (a, b) => b.amount - a.amount || newest(a, b)
+    : (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || b.amount - a.amount || newest(a, b);
+  return `<div class="list">${[...list].sort(key).map((t) => rowHtml(t, false)).join('')}</div>`;
 }
 
 // ---------- returns ----------
@@ -606,6 +619,7 @@ document.addEventListener('click', async (e) => {
   if (!el || el.closest('#sheet-root')) return;
   const a = el.dataset.act;
   try {
+    if (a === 'sort') { S.sort = el.dataset.s; localStorage.sort = S.sort; render(); return; }
     if (a === 'view') { S.view = el.dataset.v; S.cat = null; S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; render(); }
     else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
