@@ -223,6 +223,29 @@ async function gmailMatch(env) {
   return { checked: stmts.length, filled: found.filter((f) => f.item).length, remaining: left.n, error: failed.length && !stmts.length ? failed[0].err : undefined };
 }
 
+// ---------- Amazon order history (pasted page text) ----------
+async function amazonParse(env, text) {
+  text = text.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  if (text.length < 40 || !/order/i.test(text)) return { error: 'Paste the text of an Amazon order history page' };
+  text = text.slice(0, 24000);
+  const out = await env.AI.run(AI_MODEL, {
+    messages: [
+      { role: 'system', content: 'You extract orders from the text of an Amazon "Your Orders" page. Reply with only a JSON array, no other text: [{"date":"YYYY-MM-DD","total":12.34,"items":["short name"]}]. date is the ORDER PLACED date. total is the order TOTAL in dollars. items lists each product bought in that order, each shortened to 2 to 6 plain words (e.g. "USB-C cable", "dish soap", "kids rain boots"). Skip "Buy it again" suggestions, recommendations and ads. Reply [] if there are no orders.' },
+      { role: 'user', content: text },
+    ],
+    max_tokens: 2500,
+  });
+  const res = out?.response ?? out?.choices?.[0]?.message?.content;
+  let list = typeof res === 'object' && res ? res : null;
+  if (!list) { const m = String(res || '').match(/\[[\s\S]*\]/); try { list = m ? JSON.parse(m[0]) : []; } catch { list = []; } }
+  // keep only orders whose total really appears on the page, so a misread can't invent one
+  const orders = (Array.isArray(list) ? list : []).map((o) => ({
+    date: String(o.date || ''), total: Math.round(Number(String(o.total).replace(/[^0-9.]/g, '')) * 100),
+    items: (Array.isArray(o.items) ? o.items : []).map((s) => String(s).trim().slice(0, 60)).filter(Boolean).slice(0, 20),
+  })).filter((o) => /^\d{4}-\d{2}-\d{2}$/.test(o.date) && o.total > 0 && o.items.length && text.includes(dollars(o.total)));
+  return { orders };
+}
+
 // ---------- API ----------
 async function api(req, env, url) {
   const path = url.pathname.replace(/^\/api/, '');
@@ -280,7 +303,8 @@ async function api(req, env, url) {
     ]);
     const gm = Object.fromEntries((await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('gmail_refresh','gmail_email','gmail_error')").all()).results.map((r) => [r.key, r.value]));
     const gmail = { ready: !!(gid(env) && gsecret(env)), connected: !!gm.gmail_refresh, email: gm.gmail_email || '', error: gm.gmail_error || '' };
-    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail });
+    const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
+    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs });
   }
 
   // --- transactions ---
@@ -321,6 +345,16 @@ async function api(req, env, url) {
     await resuggest(env);
     return json({ ok: true, updated: ids.length });
   }
+  if (path === '/tx/items' && method === 'POST') {
+    // fill in items found elsewhere (Amazon orders); never overwrites an item already there
+    const ups = (Array.isArray(body.updates) ? body.updates : [])
+      .map((u) => ({ id: Number(u.id), item: String(u.item || '').trim().slice(0, 80) }))
+      .filter((u) => Number.isInteger(u.id) && u.item).slice(0, 2000);
+    const stmts = ups.map((u) => env.DB.prepare("UPDATE transactions SET item=? WHERE id=? AND item=''").bind(u.item, u.id));
+    for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+    return json({ ok: true, updated: stmts.length });
+  }
+  if (path === '/amazon/parse' && method === 'POST') return json(await amazonParse(env, String(body.text || '')));
   if (path === '/tx/confirm-all' && method === 'POST') {
     // confirm every grey row that has a suggestion
     await env.DB.batch([
@@ -328,6 +362,18 @@ async function api(req, env, url) {
       env.DB.prepare("UPDATE transactions SET status='ignored', skip_suggested=0 WHERE status='pending' AND skip_suggested=1"),
     ]);
     await resuggest(env);
+    return json({ ok: true });
+  }
+
+  // --- tab names: ids stay fixed, the label and hint shown for each are editable ---
+  if ((m = path.match(/^\/tabs\/(\w+)$/)) && method === 'PATCH') {
+    if (!TABS.includes(m[1])) return bad('Unknown tab');
+    const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
+    const cur = tabs[m[1]] || {};
+    for (const k of ['label', 'hint']) if (typeof body[k] === 'string') cur[k] = body[k].trim().slice(0, k === 'label' ? 24 : 80);
+    if (!cur.label) delete cur.label;
+    tabs[m[1]] = cur;
+    await setSetting(env, 'tabs', JSON.stringify(tabs));
     return json({ ok: true });
   }
 

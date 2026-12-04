@@ -94,6 +94,9 @@ nav.tabs button .ic { font-size: 18px; line-height: 1; height: 20px; display: gr
 nav.tabs button.on { color: var(--ink); font-weight: 600; }
 .badge { position: absolute; top: 2px; right: 10px; background: var(--ink); color: var(--bg); font-size: 10px; border-radius: 999px; padding: 1px 5px; font-weight: 600; }
 
+.amz-list { font-size: 14px; display: grid; gap: 4px; margin-top: 6px; }
+.amz-list .num { color: var(--muted); margin-right: 6px; }
+
 /* multi-select */
 .linkbtn { font-size: 14px; color: var(--muted); padding: 4px 2px; }
 .linkbtn:hover { color: var(--ink); }
@@ -154,6 +157,9 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .catrow .input { padding: 7px 10px; }
 .catrow .x { color: var(--faint); font-size: 18px; padding: 4px 8px; }
 .catrow .x:hover { color: var(--r0); }
+.tabedit { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; margin: 18px 0 8px; }
+.tabedit .input { padding: 7px 10px; }
+.tabedit .input:first-child { font-weight: 600; }
 .cattab { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 8px; }
 .row-flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 

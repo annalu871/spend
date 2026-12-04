@@ -9,6 +9,13 @@ const TABS = [
   { id: 'longterm', label: 'long term', hint: 'trips, medical, gusto, rent',
     ic: svg('<path d="M12 20v-7"/><path d="M12 13c-.5-3.5-3-5.5-6.5-5 .3 3.4 2.8 5.3 6.5 5z"/><path d="M12 11c.4-3.6 3-6 6.8-5.6-.3 3.7-3 5.8-6.8 5.6z"/><path d="M7 20.5c3-1 7-1 10 0"/>') },
 ];
+const TAB_DEFAULTS = Object.fromEntries(TABS.map((t) => [t.id, { label: t.label, hint: t.hint }]));
+// custom tab names saved in settings; an empty or missing label falls back to the default
+const applyTabNames = (names = {}) => TABS.forEach((t) => {
+  const n = names[t.id] || {};
+  t.label = n.label || TAB_DEFAULTS[t.id].label;
+  t.hint = n.hint ?? TAB_DEFAULTS[t.id].hint;
+});
 const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -70,6 +77,7 @@ function step(dir) {
 
 async function load() {
   S.data = await api('/state');
+  applyTabNames(S.data.tabs);
   render();
 }
 
@@ -105,6 +113,44 @@ async function runGmail(loud) {
   if (filled || loud) { await load(); if (S.view === 'settings') fillImportCats(); }
 }
 
+// ---------- Amazon orders (pasted order history pages) ----------
+const AMZ = { orders: (() => { try { return JSON.parse(localStorage.amz || '[]'); } catch { return []; } })() };
+const isAmazonTx = (t) => !t.item && t.amount > 0 && /amazon|amzn/i.test(`${t.store} ${t.raw}`) && !/prime/i.test(`${t.store} ${t.raw}`);
+const dayN = (d) => Date.parse(d + 'T00:00:00Z') / 864e5;
+const itemLabel = (items) => { const u = [...new Set(items)]; return u.length <= 2 ? u.join(' + ') : `${u[0]} + ${u.length - 1} more`; };
+function amazonMatches() {
+  const txs = S.data.transactions.filter(isAmazonTx);
+  const pairs = [];
+  AMZ.orders.forEach((o, oi) => {
+    for (const t of txs) {
+      if (t.amount !== o.total) continue;
+      const d = dayN(t.date) - dayN(o.date); // the card is charged on or after the order date
+      if (d >= -2 && d <= 10) pairs.push({ t, o, oi, d: Math.abs(d) });
+    }
+  });
+  pairs.sort((a, b) => a.d - b.d);
+  const usedT = new Set(), usedO = new Set(), matches = [];
+  for (const p of pairs) {
+    if (usedT.has(p.t.id) || usedO.has(p.oi)) continue;
+    usedT.add(p.t.id); usedO.add(p.oi); matches.push({ t: p.t, item: itemLabel(p.o.items) });
+  }
+  return { matches, blank: txs.length };
+}
+function amazonSection() {
+  const { matches, blank } = amazonMatches();
+  return `<div class="section">
+      <h3>Amazon orders</h3>
+      <p>Fill in what you bought on Amazon. On a computer, open Amazon → <b>Returns &amp; Orders</b>. On each page, select all (Ctrl/⌘+A), copy, paste here and tap <b>Read</b>. Do the same for older pages; orders add up below.</p>
+      <textarea class="input" id="amz-text" rows="3" placeholder="paste an Amazon order history page"></textarea>
+      <div class="row-flex" style="margin-top:10px"><button class="btn small" data-act="amzread">Read</button>
+        ${AMZ.orders.length ? '<button class="linkbtn" data-act="amzclear">start over</button>' : ''}</div>
+      ${AMZ.orders.length ? `<p style="margin-top:12px">${AMZ.orders.length} orders read · <b>${matches.length}</b> of ${blank} blank Amazon purchases matched</p>
+        ${matches.length ? `<div class="amz-list">${matches.slice(0, 12).map((m) => `<div><span class="num">${shortDate(m.t.date)} · ${money(m.t.amount, true)}</span> ${esc(m.item)}</div>`).join('')}
+          ${matches.length > 12 ? `<div>…and ${matches.length - 12} more</div>` : ''}</div>
+          <button class="btn" data-act="amzfill" style="margin-top:10px">Fill in ${matches.length} item${matches.length === 1 ? '' : 's'}</button>` : ''}` : ''}
+    </div>`;
+}
+
 // ---------- multi-select ----------
 const selectBtn = () => `<button class="linkbtn" data-act="select">${S.sel ? 'done' : 'select'}</button>`;
 const visibleIds = () => [...document.querySelectorAll('#app .row[data-id]')].map((r) => Number(r.dataset.id));
@@ -126,7 +172,7 @@ function openBulkSheet(ids) {
       <div class="grab"></div>
       <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
       <label class="f">tab</label>
-      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${x.label}</button>`).join('')}</div>
+      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${esc(x.label)}</button>`).join('')}</div>
       <label class="f">category</label>
       <div class="seg" id="f-cat">${catsFor(f.tab).map((c) => `<button type="button" data-cat="${c.id}" class="${f.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}
         <button type="button" data-newcat="1" style="border-style:dashed;color:var(--muted)">+ new</button></div>
@@ -168,7 +214,7 @@ function render() {
     <div class="wrap">${body}</div>
     ${S.view === 'settings' ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
     <nav class="tabs"><div class="in">
-      ${TABS.map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${t.label}</button>`).join('')}
+      ${TABS.map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
       <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="badge">${pending.length}</span>` : ''}</button>
       <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
     </div></nav>`;
@@ -199,10 +245,10 @@ function viewTab(tab) {
   const list = S.cat == null ? all : all.filter((t) => (S.cat === 'none' ? t.category_id == null : t.category_id === S.cat));
 
   return `
-    <div class="top"><h1>${meta.label}</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
+    <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
     ${periodBar()}
     <div class="summary">
-      <div class="total num">${show(total)}<small>${meta.hint}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
+      <div class="total num">${show(total)}<small>${esc(meta.hint)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
       <div class="worth">worth it<b class="num">${avg == null ? '–' : avg.toFixed(1)}<span style="color:var(--faint);font-weight:400">/3</span></b></div>
     </div>
     <div class="chips">
@@ -286,10 +332,13 @@ function viewSettings() {
         <div style="margin-top:10px"><button class="btn" data-act="connect">Connect</button></div>`}
     </div>
     ${gmailSection()}
+    ${amazonSection()}
     <div class="section">
-      <h3>Categories</h3>
-      <p>Rename or remove categories in each tab. Removing one keeps its purchases, just uncategorized.</p>
-      ${TABS.map((t) => `<div class="cattab">${t.label}</div>
+      <h3>Tabs &amp; categories</h3>
+      <p>Rename each tab and the short description under its total, and rename or remove its categories. Removing a category keeps its purchases, just uncategorized.</p>
+      ${TABS.map((t) => `<div class="tabedit">
+          <input class="input" value="${esc(t.label)}" data-act="renametab" data-tab="${t.id}" data-f="label" maxlength="24" aria-label="Tab name">
+          <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description"></div>
         ${catsFor(t.id).map((c) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
           <button class="x" data-act="delcat" data-id="${c.id}" aria-label="Remove ${esc(c.name)}">×</button></div>`).join('')}
         <button class="chip add" data-act="addcat" data-tab="${t.id}">+ add</button>`).join('')}
@@ -298,7 +347,7 @@ function viewSettings() {
       <h3>Import from your spreadsheet</h3>
       <p>In Google Sheets, open a tab and choose File → Download → CSV, then pick it here. Columns like date, store, item, $, category, and "worth it" are found automatically. Imported rows count as confirmed and teach the auto-categorizer.</p>
       <div class="grid2">
-        <div><label class="f">into tab</label><select class="input" id="imp-tab">${TABS.map((t) => `<option value="${t.id}">${t.label}</option>`).join('')}</select></div>
+        <div><label class="f">into tab</label><select class="input" id="imp-tab">${TABS.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join('')}</select></div>
         <div><label class="f">category</label><select class="input" id="imp-cat"></select></div>
       </div>
       <label class="f">year for dates without one</label><input class="input num" id="imp-year" value="${new Date().getFullYear()}" inputmode="numeric">
@@ -331,7 +380,7 @@ function openSheet(t) {
       <label class="f">account</label>
       <select class="input" id="f-acct"><option value="">—</option>${S.data.accounts.map((a) => `<option value="${esc(a.id)}" ${f.account_id === a.id ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select>
       <label class="f">tab</label>
-      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${x.label}</button>`).join('')}</div>
+      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${esc(x.label)}</button>`).join('')}</div>
       <label class="f">category</label>
       <div class="seg" id="f-cat">${catsFor(f.tab).map((c) => `<button type="button" data-cat="${c.id}" class="${f.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}
         <button type="button" data-newcat="1" style="border-style:dashed;color:var(--muted)">+ new</button></div>
@@ -525,6 +574,25 @@ document.addEventListener('click', async (e) => {
       toast(r.errors?.length ? r.errors.join(' ') : 'Synced'); await load(); fillImportCats();
       runGmail(true);
     }
+    else if (a === 'amzread') {
+      const text = $('#amz-text').value;
+      if (!text.trim()) return toast('Paste an order history page first');
+      el.disabled = true; el.textContent = 'Reading…';
+      const r = await api('/amazon/parse', { body: { text } });
+      if (r.error) throw new Error(r.error);
+      const seen = new Set(AMZ.orders.map((o) => `${o.date}|${o.total}|${o.items.join()}`));
+      const fresh = r.orders.filter((o) => !seen.has(`${o.date}|${o.total}|${o.items.join()}`));
+      AMZ.orders.push(...fresh); localStorage.amz = JSON.stringify(AMZ.orders);
+      toast(r.orders.length ? `Read ${r.orders.length} orders${fresh.length < r.orders.length ? ` (${r.orders.length - fresh.length} already had)` : ''}` : 'No orders found in that text');
+      render(); fillImportCats();
+    }
+    else if (a === 'amzfill') {
+      const { matches } = amazonMatches();
+      el.disabled = true;
+      const r = await api('/tx/items', { body: { updates: matches.map((m) => ({ id: m.t.id, item: m.item })) } });
+      toast(`Filled in ${r.updated} Amazon purchase${r.updated === 1 ? '' : 's'}`); await load(); fillImportCats();
+    }
+    else if (a === 'amzclear') { if (confirm('Forget the Amazon orders read so far?')) { AMZ.orders = []; localStorage.removeItem('amz'); render(); fillImportCats(); } }
     else if (a === 'gmailmatch') { el.disabled = true; el.textContent = 'Checking…'; await runGmail(true); }
     else if (a === 'gmaildisconnect') {
       if (confirm('Disconnect Gmail? Items already filled in stay.')) { await api('/gmail/disconnect', { body: {} }); await load(); fillImportCats(); }
@@ -538,6 +606,16 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
   if (e.target.id === 'imp-tab') fillImportCats();
   if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
+  if (e.target.dataset.act === 'renametab') {
+    const { tab, f } = e.target.dataset; const v = e.target.value.trim();
+    if (f === 'label' && !v) { e.target.value = TABS.find((t) => t.id === tab).label; return; }
+    try {
+      await api('/tabs/' + tab, { method: 'PATCH', body: { [f]: v } });
+      S.data.tabs = { ...S.data.tabs, [tab]: { ...S.data.tabs?.[tab], [f]: v } };
+      applyTabNames(S.data.tabs); toast('Saved');
+      if (f === 'label') render();
+    } catch (err) { toast(err.message); }
+  }
   if (e.target.dataset.act === 'renamecat') {
     const name = e.target.value.trim(); if (!name) return;
     await api('/categories/' + e.target.dataset.id, { method: 'PATCH', body: { name } }).catch((err) => toast(err.message));
