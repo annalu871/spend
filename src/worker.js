@@ -1,4 +1,4 @@
-import { suggest, buildModel, storeKey } from './learn.js';
+import { suggest, buildModel, storeKey, tokens } from './learn.js';
 
 const TABS = ['spaces', 'moments', 'longterm'];
 const DEFAULT_CATEGORIES = {
@@ -183,23 +183,54 @@ function emailText(payload) {
 
 function dollars(c) { return (c / 100).toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ','); }
 
-async function receiptItem(env, token, t) {
+// Words that name the merchant: the clean store name, plus the first word of the bank text
+// (e.g. "uber", "actblue", "notion"). Generic words would let any email match, so they're dropped.
+const NOT_MERCHANT = new Set(['trip', 'eats', 'ride', 'rides', 'ticket', 'tickets', 'resale', 'online', 'air', 'airline', 'airlines',
+  'theatre', 'theatres', 'theater', 'mail', 'sub', 'subscription', 'recurring', 'des', 'pmts', 'studio', 'house', 'instant',
+  'enrollment', 'one', 'pay', 'paygo', 'sqc', 'tst', 'shop', 'market', 'cafe', 'restaurant', 'bar', 'club', 'services', 'service']);
+function merchantWords(t) {
+  const raw = tokens(t.raw);
+  const all = [...new Set([...tokens(t.store), ...raw.slice(0, 1)])];
+  const named = all.filter((w) => !NOT_MERCHANT.has(w));
+  return named.length ? named : all; // e.g. "HB STUDIO": "studio" is all there is
+}
+// The email has to be from or about this merchant: the same amount alone is not enough
+// (a $4.99 Uber receipt is not the $4.99 Amazon Prime charge).
+function emailIsMerchant(words, from, subject, body) {
+  if (!words.length) return false;
+  const head = `${from} ${subject}`.toLowerCase().replace(/[^a-z]+/g, ' ');
+  const text = ` ${head} ${body.toLowerCase().replace(/[^a-z]+/g, ' ')} `;
+  return words.some((w) => head.includes(w) || (w.length >= 4 && text.includes(` ${w} `)));
+}
+
+async function receiptEmail(token, t) {
   const amt = dollars(t.amount);
   const day = Date.parse(t.date + 'T12:00:00Z') / 1000;
   const q = `"${amt}" after:${day - 5 * 86400} before:${day + 3 * 86400}`;
   const auth = { authorization: `Bearer ${token}` };
-  const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=3&q=${encodeURIComponent(q)}`, { headers: auth });
+  const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=5&q=${encodeURIComponent(q)}`, { headers: auth });
   if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
   const ids = ((await list.json()).messages || []).map((m) => m.id);
-  if (!ids.length) return null;
-  const msg = await (await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${ids[0]}?format=full`, { headers: auth })).json();
-  const hdr = (n) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
-  let text = emailText(msg.payload).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  const words = merchantWords(t);
+  for (const id of ids) {
+    const msg = await (await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`, { headers: auth })).json();
+    const hdr = (n) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
+    const text = emailText(msg.payload).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim() || msg.snippet || '';
+    if (emailIsMerchant(words, hdr('from'), hdr('subject'), text)) return { from: hdr('from'), subject: hdr('subject'), text };
+  }
+  return null;
+}
+
+async function receiptItem(env, token, t) {
+  const amt = dollars(t.amount);
+  const email = await receiptEmail(token, t);
+  if (!email) return null;
+  let { text } = email;
   if (text.length > 3500) { const i = Math.max(0, text.indexOf(amt) - 2500); text = text.slice(i, i + 3500); }
   const out = await env.AI.run(AI_MODEL, {
     messages: [
-      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in 2 to 6 plain words (e.g. "oat latte and croissant", "ride to JFK", "running shoes", "groceries"). No price, no store name, no punctuation at the end. If the email is not a receipt or order for this purchase, reply NONE.' },
-      { role: 'user', content: `Purchase: $${amt} at ${t.store || t.raw} on ${t.date}\nEmail from: ${hdr('from')}\nSubject: ${hdr('subject')}\n\n${text || msg.snippet || ''}` },
+      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in 2 to 6 plain words (e.g. "oat latte and croissant", "ride to JFK", "running shoes", "groceries"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
+      { role: 'user', content: `Purchase: $${amt} at ${t.store || t.raw} (bank text: ${t.raw}) on ${t.date}\nEmail from: ${email.from}\nSubject: ${email.subject}\n\n${text}` },
     ],
     max_tokens: 24,
   });
@@ -210,9 +241,26 @@ async function receiptItem(env, token, t) {
 // Unchecked purchases with no item. Recent ones get one retry per day, since receipts can arrive late.
 const GMAIL_TODO = "FROM transactions WHERE item='' AND status!='ignored' AND source='simplefin' AND (gmail_checked IS NULL OR (gmail_checked < date('now') AND date >= date('now','-5 days')))";
 
+// Items filled before the merchant rule existed are re-checked once: if no email from that
+// merchant has the amount, the item came from someone else's receipt and is cleared.
+async function gmailRecheck(env, token) {
+  if (!(await getSetting(env, 'gmail_recheck_v2'))) {
+    await env.DB.prepare("UPDATE transactions SET gmail_checked='recheck' WHERE gmail_checked IS NOT NULL AND item!='' AND source='simplefin'").run();
+    await setSetting(env, 'gmail_recheck_v2', '1');
+  }
+  const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='recheck' LIMIT ${GMAIL_BATCH}`).all();
+  const done = await Promise.all(results.map((t) => receiptEmail(token, t).then((e) => ({ t, ok: !!e }), () => null)));
+  const stmts = done.filter(Boolean).map(({ t, ok }) => env.DB.prepare(
+    `UPDATE transactions SET ${ok ? '' : "item='', "}gmail_checked=date('now') WHERE id=?`).bind(t.id));
+  if (stmts.length) await env.DB.batch(stmts);
+  return { rechecked: stmts.length, cleared: done.filter((d) => d && !d.ok).length, more: results.length === GMAIL_BATCH };
+}
+
 async function gmailMatch(env) {
   if (!gid(env) || !(await getSetting(env, 'gmail_refresh'))) return { error: 'Gmail is not connected' };
   const token = await gmailToken(env);
+  const re = await gmailRecheck(env, token);
+  if (re.more) return { checked: re.rechecked, filled: 0, remaining: 1, ...re };
   const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount ${GMAIL_TODO} ORDER BY date DESC LIMIT ${GMAIL_BATCH}`).all();
   const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), (e) => ({ t, err: e.message }))));
   const failed = found.filter((f) => f.err);
