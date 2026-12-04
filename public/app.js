@@ -111,6 +111,25 @@ async function runGmail(loud) {
   } catch (err) { if (loud && err.message !== 'signed out') toast(err.message); }
   finally { gmailBusy = false; }
   if (filled || loud) { await load(); if (S.view === 'settings') fillImportCats(); }
+  if (filled) runGuess(); // receipts tell it what was bought
+}
+
+// AI category guesses for purchases the learner hasn't seen before; runs quietly in the background
+let guessBusy = false;
+async function runGuess(show) {
+  if (guessBusy) return;
+  guessBusy = true;
+  let asked = 0;
+  if (show) { S.guessing = true; render(); }
+  try {
+    for (let i = 0; i < 40; i++) {
+      const r = await api('/guess', { body: {} });
+      asked += r.asked || 0;
+      if (!r.remaining || !r.asked) break;
+    }
+  } catch {}
+  finally { guessBusy = false; S.guessing = false; }
+  if (asked || show) { await load(); if (S.view === 'settings') fillImportCats(); }
 }
 
 // ---------- Amazon orders (pasted order history pages) ----------
@@ -360,8 +379,31 @@ function viewInbox(pending) {
   return `
     <div class="top"><h1>to review</h1><div class="row-flex">${pending.length ? selectBtn() : ''}${roundToggle()}</div></div>
     <p style="color:var(--muted);margin:-6px 0 16px;font-size:14px">Grey rows came in from your bank. Tap ✓ to accept the guess, or tap the row to change it.</p>
+    ${coach()}
     ${guessed ? `<div class="banner"><span><b>${guessed}</b> have a guess</span><button class="btn small" data-act="confirmall">Accept all guesses</button></div>` : ''}
     ${pending.length ? grouped(pending, true) : '<div class="empty">All caught up.</div>'}`;
+}
+
+// Notes to the guesser: plain-English feedback that goes to the AI with every guess
+function coach() {
+  const notes = S.data.guessNotes || [];
+  return `<div class="coach">
+    <form class="coach-in" data-form="note">
+      <input id="note-in" maxlength="300" autocomplete="off" placeholder="Tell the guesser, e.g. Citi Bike is convenience">
+      <button class="btn small" type="submit">Send</button>
+    </form>
+    ${S.guessing ? '<div class="coach-status">Re-sorting with your notes…</div>' : ''}
+    ${notes.length ? `<details class="coach-notes"${S.notesOpen ? ' open' : ''}><summary>Your notes (${notes.length})</summary><ul>
+      ${notes.map((n, i) => `<li><span>${esc(n)}</span><button class="x" data-act="delnote" data-i="${i}" aria-label="Remove note">×</button></li>`).join('')}
+    </ul></details>` : ''}
+  </div>`;
+}
+async function saveNotes(notes, msg) {
+  const r = await api('/guess/notes', { method: 'PUT', body: { notes } });
+  if (r.error) throw new Error(r.error);
+  S.data.guessNotes = r.notes;
+  toast(msg);
+  await runGuess(true);
 }
 
 function grouped(list, showTab = false) {
@@ -621,6 +663,10 @@ document.addEventListener('click', async (e) => {
   if (!el || el.closest('#sheet-root')) return;
   const a = el.dataset.act;
   try {
+    if (a === 'delnote') {
+      const notes = [...(S.data.guessNotes || [])]; notes.splice(Number(el.dataset.i), 1);
+      S.notesOpen = true; await saveNotes(notes, 'Note removed'); return;
+    }
     if (a === 'min20') { S.min20 = !S.min20; localStorage.min20 = S.min20 ? '1' : ''; render(); return; }
     if (a === 'sort') { S.sort = el.dataset.s; localStorage.sort = S.sort; render(); return; }
     if (a === 'view') { S.view = el.dataset.v; S.cat = null; S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
@@ -689,7 +735,7 @@ document.addEventListener('click', async (e) => {
       const r = await api('/sync', { body: {} });
       if (r.error) throw new Error(r.error);
       toast(r.errors?.length ? r.errors.join(' ') : 'Synced'); await load(); fillImportCats();
-      runGmail(true);
+      runGmail(true); runGuess();
     }
     else if (a === 'amzread') {
       const text = $('#amz-text').value;
@@ -746,6 +792,15 @@ document.addEventListener('change', async (e) => {
   }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#sheet-root').innerHTML = ''; });
+document.addEventListener('submit', async (e) => {
+  if (e.target.dataset.form !== 'note') return;
+  e.preventDefault();
+  const text = $('#note-in').value.trim();
+  if (!text) return;
+  try { await saveNotes([...(S.data.guessNotes || []), text], 'Got it. Re-sorting…'); }
+  catch (err) { if (err.message !== 'signed out') toast(err.message); }
+});
+document.addEventListener('toggle', (e) => { if (e.target.classList?.contains('coach-notes')) S.notesOpen = e.target.open; }, true);
 
 // ---------- login ----------
 function renderLogin() {
@@ -769,4 +824,5 @@ load().then(() => {
   // catch up on receipts the daily sync didn't get to; loud right after connecting
   runGmail(gmailReturn === 'connected');
   runReturns(false);
+  runGuess();
 }).catch(() => {});

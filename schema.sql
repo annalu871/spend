@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   confidence REAL,
   source TEXT NOT NULL,         -- simplefin | manual | import
   gmail_checked TEXT,           -- date Gmail was last searched for this purchase's receipt
+  ai_label TEXT,                -- AI category guess: category id, 'skip', or '' when unsure
+  ai_key TEXT,                  -- what that guess was made from; a new guess is asked for when it changes
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS tx_date ON transactions(date);

@@ -1,4 +1,4 @@
-import { suggest, buildModel, storeKey, tokens } from './learn.js';
+import { suggestExact, suggestWords, buildModel, storeKey, tokens } from './learn.js';
 
 const TABS = ['spaces', 'moments', 'longterm'];
 const DEFAULT_CATEGORIES = {
@@ -52,7 +52,7 @@ async function ensureSeeded(env) {
 // ---------- learning ----------
 async function loadModel(env) {
   const { results } = await env.DB.prepare(
-    "SELECT store, raw, category_id, status FROM transactions WHERE status IN ('confirmed','ignored')"
+    "SELECT store, item, raw, amount, category_id, status FROM transactions WHERE status IN ('confirmed','ignored')"
   ).all();
   return buildModel(results);
 }
@@ -62,12 +62,17 @@ async function resuggest(env, ids = null) {
   const model = await loadModel(env);
   const cats = await categoryMap(env);
   const q = ids
-    ? `SELECT id, store, raw FROM transactions WHERE status='pending' AND id IN (${ids.map(() => '?').join(',')})`
-    : "SELECT id, store, raw FROM transactions WHERE status='pending'";
+    ? `SELECT id, store, item, raw, amount, ai_label FROM transactions WHERE status='pending' AND id IN (${ids.map(() => '?').join(',')})`
+    : "SELECT id, store, item, raw, amount, ai_label FROM transactions WHERE status='pending'";
   const { results } = await env.DB.prepare(q).bind(...(ids || [])).all();
+  const notes = (await guessNotes(env)).join(' ').toLowerCase();
   const stmts = [];
   for (const t of results) {
-    const s = suggest(model, t);
+    // 1. a store you've sorted before (unless one of your notes is about that store)
+    // 2. the AI's read of store + item, which follows your notes  3. word matching
+    const ai = t.ai_label && (t.ai_label === 'skip' || cats.has(Number(t.ai_label))) ? { label: t.ai_label, confidence: 0.7 } : null;
+    const named = tokens(t.store).slice(0, 1).some((w) => notes.includes(w));
+    const s = (named && ai) || suggestExact(model, t) || ai || suggestWords(model, t);
     let catId = null, skip = 0, tab = null;
     if (s && s.label === 'skip') skip = 1;
     else if (s && cats.has(Number(s.label))) { catId = Number(s.label); tab = cats.get(catId).tab; }
@@ -77,6 +82,96 @@ async function resuggest(env, ids = null) {
       .bind(catId, tab, skip, s ? s.confidence : null, store, t.id));
   }
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+}
+
+// Your own notes to the guesser, typed in the review tab. They go to the AI with every guess.
+const DEFAULT_NOTES = ['Amazon orders are almost always home, unless the item is clearly something else (like clothes).'];
+async function guessNotes(env) {
+  const v = await getSetting(env, 'guess_notes');
+  try { const a = v == null ? DEFAULT_NOTES : JSON.parse(v); return Array.isArray(a) ? a.map(String) : []; } catch { return []; }
+}
+
+// ---------- AI category guesses ----------
+// For pending purchases, asks the model which of your categories each one belongs to, showing it
+// your categories and purchases you've already sorted. Identical purchases (same store, item and
+// bank text) are asked about once. The answer is kept with a key, so it is only asked again when
+// the store, item or your list of categories changes.
+const GUESS_BATCH = 25; // purchases per model call
+const GUESS_CALLS = 2;  // model calls per request
+const GUESS_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'; // sorted noticeably better than the receipt model in a side-by-side test
+function fnv(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+
+async function aiGuess(env) {
+  const cats = [...(await categoryMap(env)).values()].sort((a, b) => a.tab.localeCompare(b.tab) || a.sort - b.sort);
+  if (!cats.length) return { guessed: 0, asked: 0, remaining: 0 };
+  const notes = await guessNotes(env);
+  const catSig = cats.map((c) => `${c.id}:${c.tab}:${c.name}`).join(',') + '|' + notes.join('|');
+  const { results } = await env.DB.prepare(
+    "SELECT id, store, item, raw, amount, ai_key FROM transactions WHERE status='pending' AND amount > 0 ORDER BY date DESC").all();
+  const groups = new Map();
+  for (const t of results) {
+    const g = `${t.store.toLowerCase()}|${(t.item || '').toLowerCase()}|${storeKey(t.raw)}`;
+    const key = fnv(`${g}|${catSig}`);
+    if (t.ai_key === key) continue;
+    if (!groups.has(g)) groups.set(g, { t, key, ids: [] });
+    groups.get(g).ids.push(t.id);
+  }
+  const todo = [...groups.values()];
+  if (!todo.length) return { guessed: 0, asked: 0, remaining: 0 };
+
+  const { results: ex } = await env.DB.prepare(
+    `SELECT t.store, t.item, t.status, t.category_id cid FROM transactions t
+     WHERE t.amount > 0 AND (t.status = 'ignored' OR (t.status = 'confirmed' AND t.category_id IS NOT NULL))
+     ORDER BY t.date DESC LIMIT 200`).all();
+  const seen = new Set();
+  const examples = ex.filter((e) => { const k = `${e.store}|${e.item}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, 40).map((e) => `- ${e.store}${e.item ? ` (${e.item})` : ''} -> ${e.status === 'ignored' ? 'skip' : e.cid}`).join('\n');
+  const catList = cats.map((c) => `${c.id}: ${c.name} (${c.tab})`).join('\n');
+  const system = `You sort one person's card and bank purchases into their own spending categories.
+Categories (id: name (group)):
+${catList}
+skip: not real spending (moving money between their own accounts, paying off a credit card, investing).
+
+Groups: "spaces" is things for the home and body, "moments" is experiences and day-to-day spending, "longterm" is big ongoing costs.
+Judge by what was bought when the item is given; the store alone can mislead. Follow how they sorted earlier purchases from the same or similar stores.
+${examples ? `How they sorted earlier purchases:\n${examples}\n` : ''}${notes.length ? `\nTheir own instructions. These come first: follow them over everything above.\n${notes.map((n) => `- ${n}`).join('\n')}\n` : ''}
+Reply with only a JSON array, one object per purchase, no other text: [{"n":1,"c":6}]. "c" is a category id, "skip", or null if you really can't tell.`;
+
+  const batches = [];
+  for (let i = 0; i < todo.length && batches.length < GUESS_CALLS; i += GUESS_BATCH) batches.push(todo.slice(i, i + GUESS_BATCH));
+  const valid = new Set(cats.map((c) => String(c.id)));
+  const stmts = [];
+  let guessed = 0, asked = 0;
+  await Promise.all(batches.map(async (batch) => {
+    const list = batch.map(({ t }, i) => `${i + 1}. ${t.store}${t.item ? ` | item: ${t.item}` : ''} | bank text: ${t.raw} | $${dollars(t.amount)}`).join('\n');
+    let out;
+    try {
+      out = await env.AI.run(GUESS_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: list }], max_tokens: 20 * batch.length + 50 });
+    } catch (e) { console.error('guess', e); return; }
+    let ans = out?.response ?? out?.choices?.[0]?.message?.content ?? '';
+    if (typeof ans !== 'string') ans = JSON.stringify(ans);
+    let arr;
+    try { arr = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('guess parse', ans.slice(0, 200)); return; }
+    const byN = new Map((Array.isArray(arr) ? arr : []).map((o) => [Number(o?.n), o?.c == null ? '' : String(o.c).toLowerCase()]));
+    asked += batch.length;
+    batch.forEach((g, i) => {
+      let label = byN.get(i + 1) ?? '';
+      if (label !== 'skip' && !valid.has(label)) label = '';
+      if (label) guessed += g.ids.length;
+      for (let j = 0; j < g.ids.length; j += 90) {
+        const part = g.ids.slice(j, j + 90);
+        stmts.push(env.DB.prepare(`UPDATE transactions SET ai_label=?, ai_key=? WHERE id IN (${part.map(() => '?').join(',')})`)
+          .bind(label, g.key, ...part));
+      }
+    });
+  }));
+  for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+  if (asked) await resuggest(env);
+  return { guessed, asked, remaining: todo.length - asked };
 }
 
 async function categoryMap(env) {
@@ -229,12 +324,12 @@ async function receiptItem(env, token, t) {
   if (text.length > 3500) { const i = Math.max(0, text.indexOf(amt) - 2500); text = text.slice(i, i + 3500); }
   const out = await env.AI.run(AI_MODEL, {
     messages: [
-      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in 2 to 6 plain words (e.g. "oat latte and croissant", "ride to JFK", "running shoes", "groceries"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
+      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in plain lowercase words. For products ordered online (Amazon and other shops), be specific: brand, model, size or amount, colour and what it is, in 3 to 8 words (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"); if there are several, name the main one. For food, rides and services keep it to 2 to 6 words (e.g. "oat latte and croissant", "ride to JFK", "groceries"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
       { role: 'user', content: `Purchase: $${amt} at ${t.store || t.raw} (bank text: ${t.raw}) on ${t.date}\nEmail from: ${email.from}\nSubject: ${email.subject}\n\n${text}` },
     ],
-    max_tokens: 24,
+    max_tokens: 32,
   });
-  const ans = String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0].replace(/^["'\s]+|["'.\s]+$/g, '').slice(0, 60);
+  const ans = String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0].replace(/^["'\s]+|["'.\s]+$/g, '').slice(0, 70);
   return !ans || /^none\b/i.test(ans) ? null : ans;
 }
 
@@ -278,7 +373,7 @@ async function amazonParse(env, text) {
   text = text.slice(0, 24000);
   const out = await env.AI.run(AI_MODEL, {
     messages: [
-      { role: 'system', content: 'You extract orders from the text of an Amazon "Your Orders" page. Reply with only a JSON array, no other text: [{"date":"YYYY-MM-DD","total":12.34,"items":["short name"]}]. date is the ORDER PLACED date. total is the order TOTAL in dollars. items lists each product bought in that order, each shortened to 2 to 6 plain words (e.g. "USB-C cable", "dish soap", "kids rain boots"). Skip "Buy it again" suggestions, recommendations and ads. Reply [] if there are no orders.' },
+      { role: 'system', content: 'You extract orders from the text of an Amazon "Your Orders" page. Reply with only a JSON array, no other text: [{"date":"YYYY-MM-DD","total":12.34,"items":["short name"]}]. date is the ORDER PLACED date. total is the order TOTAL in dollars. items lists each product bought in that order as a specific name in 3 to 8 plain lowercase words: brand, model, size or amount, colour, and what it is, dropping marketing filler (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"). Skip "Buy it again" suggestions, recommendations and ads. Reply [] if there are no orders.' },
       { role: 'user', content: text },
     ],
     max_tokens: 2500,
@@ -289,7 +384,7 @@ async function amazonParse(env, text) {
   // keep only orders whose total really appears on the page, so a misread can't invent one
   const orders = (Array.isArray(list) ? list : []).map((o) => ({
     date: String(o.date || ''), total: Math.round(Number(String(o.total).replace(/[^0-9.]/g, '')) * 100),
-    items: (Array.isArray(o.items) ? o.items : []).map((s) => String(s).trim().slice(0, 60)).filter(Boolean).slice(0, 20),
+    items: (Array.isArray(o.items) ? o.items : []).map((s) => String(s).trim().slice(0, 70)).filter(Boolean).slice(0, 20),
   })).filter((o) => /^\d{4}-\d{2}-\d{2}$/.test(o.date) && o.total > 0 && o.items.length && text.includes(dollars(o.total)));
   return { orders };
 }
@@ -477,7 +572,7 @@ async function api(req, env, url) {
       't.date, t.store, t.item, t.raw, t.amount, rt.date refund_date, -rt.amount refund_amount ' +
       'FROM returns r JOIN transactions t ON t.id=r.tx_id LEFT JOIN transactions rt ON rt.id=r.refund_tx_id ORDER BY r.due_date IS NULL, r.due_date, r.id'
     ).all()).results;
-    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns });
+    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, guessNotes: await guessNotes(env) });
   }
 
   // --- transactions ---
@@ -631,6 +726,13 @@ async function api(req, env, url) {
 
   // --- Gmail ---
   if (path === '/gmail/match' && method === 'POST') return json(await gmailMatch(env));
+  if (path === '/guess' && method === 'POST') return json(await aiGuess(env));
+  if (path === '/guess/notes' && method === 'PUT') {
+    const notes = (Array.isArray(body.notes) ? body.notes : []).map((n) => String(n).trim().slice(0, 300)).filter(Boolean).slice(0, 40);
+    await setSetting(env, 'guess_notes', JSON.stringify(notes));
+    await resuggest(env); // notes about a store take it out of store memory right away
+    return json({ ok: true, notes });
+  }
   if (path === '/gmail/disconnect' && method === 'POST') {
     const t = await getSetting(env, 'gmail_refresh');
     if (t) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: t }) }).catch(() => {});
@@ -653,6 +755,7 @@ export default {
   async scheduled(_evt, env) {
     await ensureSeeded(env);
     if (await getSetting(env, 'simplefin_url')) await sync(env);
+    for (let i = 0; i < 4; i++) { const g = await aiGuess(env).catch((e) => (console.error('guess', e), {})); if (!g.remaining || !g.asked) break; }
     // one batch a day here; the app works through the rest when it syncs
     if (await getSetting(env, 'gmail_refresh')) {
       await gmailMatch(env).catch((e) => console.error('gmail', e));
