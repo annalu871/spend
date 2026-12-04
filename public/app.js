@@ -1,8 +1,13 @@
 // ---------- tiny helpers ----------
+// tab icons: lightbulb, party face, sprout; drawn in currentColor so they follow the tab's on/off colour
+const svg = (d) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const TABS = [
-  { id: 'spaces', label: 'spaces', ic: '◻︎', hint: 'things' },
-  { id: 'moments', label: 'moments', ic: '◇', hint: 'meals, ubers, shows' },
-  { id: 'longterm', label: 'long term', ic: '○', hint: 'trips, medical, gusto, rent' },
+  { id: 'spaces', label: 'spaces', hint: 'things',
+    ic: svg('<path d="M12 3.5a5.5 5.5 0 0 0-3 10.1V16h6v-2.4a5.5 5.5 0 0 0-3-10.1z"/><path d="M10 19.5h4"/><path d="M12 7.5a2 2 0 0 0-2 2"/>') },
+  { id: 'moments', label: 'moments', hint: 'meals, ubers, shows',
+    ic: svg('<circle cx="11" cy="14" r="7"/><path d="M12.6 7.2 18.6 2l-1.7 8"/><path d="M7.7 12.6c.6-.7 1.4-.7 2 0M12.2 12.6c.6-.7 1.4-.7 2 0"/><path d="M8.6 16.4c1.4 1.2 3.4 1.2 4.8 0"/><path d="M4 4.2v.4M7 2.4l.6.6M21 7l.5.3"/>') },
+  { id: 'longterm', label: 'long term', hint: 'trips, medical, gusto, rent',
+    ic: svg('<path d="M12 20v-7"/><path d="M12 13c-.5-3.5-3-5.5-6.5-5 .3 3.4 2.8 5.3 6.5 5z"/><path d="M12 11c.4-3.6 3-6 6.8-5.6-.3 3.7-3 5.8-6.8 5.6z"/><path d="M7 20.5c3-1 7-1 10 0"/>') },
 ];
 const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
