@@ -183,6 +183,18 @@ function selectBar() {
     <button class="btn small" data-act="bulktag" ${n ? '' : 'disabled'}>Tag…</button>
   </div></div>`;
 }
+// Every category at once, grouped under its tab; tapping one also sets the tab
+function catPicker(selected) {
+  return `<div class="catpick">${TABS.map((x) => `<div class="cg"><div class="cg-h">${esc(x.label)}</div><div class="seg">${catsFor(x.id).map((c) =>
+    `<button type="button" data-cat="${c.id}" class="${selected === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}<button type="button" data-newcat="${x.id}" class="newcat" aria-label="New ${esc(x.label)} category">+</button></div></div>`).join('')}</div>`;
+}
+async function newCategory(tab) {
+  const name = prompt(`New ${TABS.find((x) => x.id === tab).label} category`);
+  if (!name?.trim()) return null;
+  const c = await api('/categories', { body: { tab, name } });
+  S.data.categories.push(c);
+  return c;
+}
 function openBulkSheet(ids) {
   const first = S.data.transactions.find((t) => t.id === ids[0]);
   const f = { tab: first?.tab || (TABS.some((x) => x.id === S.view) ? S.view : 'spaces'), category_id: null };
@@ -191,12 +203,7 @@ function openBulkSheet(ids) {
     root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
       <div class="grab"></div>
       <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
-      <label class="f">tab</label>
-      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${esc(x.label)}</button>`).join('')}</div>
-      <label class="f">category</label>
-      <div class="seg" id="f-cat">${catsFor(f.tab).map((c) => `<button type="button" data-cat="${c.id}" class="${f.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}
-        <button type="button" data-newcat="1" style="border-style:dashed;color:var(--muted)">+ new</button></div>
-      <div class="actions"><button class="btn" data-act="apply" ${f.category_id ? '' : 'disabled'}>Apply to ${ids.length}</button></div>
+      ${catPicker(f.category_id)}
     </div></div>`;
   };
   const close = () => { root.innerHTML = ''; root.onclick = null; };
@@ -206,22 +213,18 @@ function openBulkSheet(ids) {
     if (!b) return;
     if (b.classList.contains('scrim') && e.target !== b) return;
     if (b.dataset.act === 'close') return close();
-    if (b.dataset.tab) { if (f.tab !== b.dataset.tab) f.category_id = null; f.tab = b.dataset.tab; return draw(); }
-    if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); return draw(); }
     try {
-      if (b.dataset.newcat) {
-        const name = prompt(`New ${TABS.find((x) => x.id === f.tab).label} category`);
-        if (!name?.trim()) return;
-        const c = await api('/categories', { body: { tab: f.tab, name } });
-        S.data.categories.push(c); f.category_id = c.id; return draw();
-      }
-      if (b.dataset.act === 'apply') {
-        b.disabled = true;
+      let c = null;
+      if (b.dataset.newcat) c = await newCategory(b.dataset.newcat);
+      else if (b.dataset.cat) c = catById(Number(b.dataset.cat));
+      if (c) { // one tap applies it
+        f.category_id = c.id; f.tab = c.tab; draw();
+        root.querySelectorAll('button').forEach((x) => { x.disabled = true; });
         await api('/tx/bulk', { body: { ids, tab: f.tab, category_id: f.category_id } });
         close(); S.sel = null;
         toast(`Tagged ${ids.length} · ${catById(f.category_id).name}`); await load();
       }
-    } catch (err) { toast(err.message); b.disabled = false; }
+    } catch (err) { toast(err.message); draw(); }
   };
 }
 
@@ -510,21 +513,20 @@ function openSheet(t) {
       <h2>${isNew ? 'Log a purchase' : pending ? 'Review' : 'Edit'}</h2>
       ${t?.raw ? `<div class="rawdesc">${esc(t.raw)}</div>` : ''}
       <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
-      <label class="f">item</label><input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?">
-      <div class="grid2">
-        <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
-        <div><label class="f">date</label><input class="input" id="f-date" type="date" value="${esc(f.date)}"></div>
-      </div>
-      <label class="f">account</label>
-      <select class="input" id="f-acct"><option value="">—</option>${S.data.accounts.map((a) => `<option value="${esc(a.id)}" ${f.account_id === a.id ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select>
-      <label class="f">tab</label>
-      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${esc(x.label)}</button>`).join('')}</div>
-      <label class="f">category</label>
-      <div class="seg" id="f-cat">${catsFor(f.tab).map((c) => `<button type="button" data-cat="${c.id}" class="${f.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}
-        <button type="button" data-newcat="1" style="border-style:dashed;color:var(--muted)">+ new</button></div>
+      <input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?" aria-label="item">
+      ${catPicker(f.category_id)}
       <label class="f">worth it?</label>
       <div class="seg rating" id="f-rate">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${v}<small>${l}</small></button>`).join('')}</div>
-      <label class="f">note</label><input class="input" id="f-note" value="${esc(f.note)}" placeholder="optional">
+      <button type="button" class="more-toggle" data-more="1">${f.more ? 'Hide details' : `More details · ${f.store ? esc(f.store) + ' · ' : ''}${esc(f.date)}`}</button>
+      <div class="more" ${f.more ? '' : 'hidden'}>
+        <div class="grid2">
+          <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
+          <div><label class="f">date</label><input class="input" id="f-date" type="date" value="${esc(f.date)}"></div>
+        </div>
+        <label class="f">account</label>
+        <select class="input" id="f-acct"><option value="">—</option>${S.data.accounts.map((a) => `<option value="${esc(a.id)}" ${f.account_id === a.id ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select>
+        <label class="f">note</label><input class="input" id="f-note" value="${esc(f.note)}" placeholder="optional">
+      </div>
       <div class="actions">
         <button class="btn" data-act="save">${isNew ? 'Log it' : pending ? 'Confirm' : 'Save'}</button>
         ${pending ? '<button class="btn ghost" data-act="skip" title="Transfers, card payments, etc.">Not spending</button>' : ''}
@@ -546,14 +548,12 @@ function openSheet(t) {
     if (b.classList.contains('scrim') && e.target !== b) return;
     if (b.dataset.act === 'close') return close();
     grab();
-    if (b.dataset.tab) { if (f.tab !== b.dataset.tab) f.category_id = null; f.tab = b.dataset.tab; return draw(); }
-    if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); return draw(); }
+    if (b.dataset.more) { f.more = !f.more; return draw(); }
+    if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); f.tab = catById(f.category_id)?.tab || f.tab; return draw(); }
     if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
     if (b.dataset.newcat) {
-      const name = prompt(`New category in ${TABS.find((x) => x.id === f.tab).label}:`);
-      if (!name?.trim()) return;
-      const c = await api('/categories', { body: { tab: f.tab, name } });
-      S.data.categories.push(c); f.category_id = c.id; return draw();
+      const c = await newCategory(b.dataset.newcat).catch((err) => { toast(err.message); return null; });
+      if (c) { f.category_id = c.id; f.tab = c.tab; } return draw();
     }
     try {
       if (b.dataset.act === 'save') {
