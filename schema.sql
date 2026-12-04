@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   ai_key TEXT,                  -- what that guess was made from; a new guess is asked for when it changes
   trip_id INTEGER,              -- trip this purchase was part of (on top of its category)
   trip_set INTEGER NOT NULL DEFAULT 0, -- 1 = trip chosen by hand, so the dates don't change it
+  refund_of INTEGER,            -- on a bank credit: the purchase it refunds
+  my_share INTEGER,             -- paid for friends: cents that were yours (null = all yours)
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS tx_date ON transactions(date);
@@ -52,4 +54,13 @@ CREATE TABLE IF NOT EXISTS trips (
   start_date TEXT NOT NULL,       -- YYYY-MM-DD
   end_date TEXT NOT NULL,         -- YYYY-MM-DD, inclusive
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS venmo (
+  gmail_id TEXT PRIMARY KEY,      -- the Venmo email, read once
+  date TEXT NOT NULL,
+  dir TEXT NOT NULL,              -- in | out | skip
+  name TEXT NOT NULL DEFAULT '',
+  amount INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  tx_id INTEGER                   -- for money in: the split purchase it paid back
 );

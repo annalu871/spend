@@ -271,3 +271,18 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .newtrip { margin-top: 12px; width: 100%; }
 .linkbtn.back { margin: 4px 0 2px; color: var(--muted); }
 span.chip { cursor: default; }
+
+/* settings: move and reorder categories */
+.catrow .mv { padding: 4px 7px; color: var(--muted); font-size: 15px; }
+.catrow .mv:disabled { opacity: .25; }
+.catrow .cattab { width: auto; flex: none; max-width: 110px; padding: 6px 8px; font-size: 13px; }
+/* paid for friends */
+.split-toggle { margin-top: 10px; }
+.splitbox { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.split-h { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+.split-h .linkbtn { font-size: 13px; color: var(--muted); }
+.split-sum { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.venmo-list { margin-top: 8px; display: grid; gap: 4px; font-size: 13px; }
+.venmo-list > div { display: flex; justify-content: space-between; gap: 10px; }
+/* keyboard rating */
+.row.kfocus { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 10px; }

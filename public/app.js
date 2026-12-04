@@ -76,8 +76,16 @@ function step(dir) {
   render();
 }
 
+// What a purchase cost you: the charge, less refunds, and only your share when you paid for friends.
+// t.paid keeps the charge itself; t.amount is what totals and rows use.
+function mine(t) {
+  let v = t.paid - (t.refunded || 0);
+  if (t.my_share != null) v = Math.min(t.my_share, v);
+  return Math.max(0, v);
+}
 async function load() {
   S.data = await api('/state');
+  for (const t of S.data.transactions) { t.paid = t.amount; t.amount = mine(t); }
   applyTabNames(S.data.tabs);
   render();
 }
@@ -94,6 +102,40 @@ function gmailSection() {
         <p>${g.error ? `<b>${esc(g.error)}</b> ` : ''}Let spend read receipt emails to fill in what each purchase was. Read-only: it never sends, deletes or changes mail.</p>
         ${g.ready ? '<div style="margin-top:10px"><a class="btn" href="/api/gmail/start">Connect Gmail</a></div>' : '<p>Add the Google client ID and secret to the worker first.</p>'}`}
     </div>`;
+}
+
+// ---------- paid for friends ----------
+const venmoFor = (id) => (S.data.venmo || []).filter((v) => v.tx_id === id);
+function splitBlock(t, f) {
+  if (!f.split) return `<button type="button" class="more-toggle split-toggle" data-split="1">Paid for friends?</button>`;
+  const paid = parseFloat(f.amount) || 0, share = parseFloat(f.share);
+  const owed = Number.isNaN(share) ? null : Math.max(0, paid - share);
+  const got = t ? venmoFor(t.id) : [];
+  const back = got.reduce((a, v) => a + v.amount, 0);
+  return `<div class="splitbox">
+    <div class="split-h"><b>Paid for friends</b><button type="button" class="linkbtn" data-split="1">not split</button></div>
+    <label class="f">how much was yours?</label>
+    <input class="input num" id="f-share" inputmode="decimal" placeholder="$0" value="${f.share ? '$' + esc(f.share) : ''}">
+    ${owed != null ? `<div class="split-sum">friends owe <b>${money(Math.round(owed * 100), true)}</b>${t ? ` · back so far <b>${money(back, true)}</b>${back >= Math.round(owed * 100) ? ' ✓' : ''}` : ''}</div>` : ''}
+    ${got.length ? `<div class="venmo-list">${got.map((v) => `<div><span>${esc(v.name)}${v.note ? ` · ${esc(v.note)}` : ''}</span><span class="num">${shortDate(v.date)} · ${money(v.amount, true)}</span></div>`).join('')}</div>`
+      : t && S.data.gmail?.connected ? '<div class="split-sum muted">Venmo payments from friends show up here once they arrive.</div>' : ''}
+  </div>`;
+}
+let venmoBusy = false;
+async function runVenmo() {
+  if (venmoBusy || !S.data?.gmail?.connected) return;
+  venmoBusy = true;
+  let changed = 0;
+  try {
+    for (let i = 0; i < 20; i++) {
+      const r = await api('/venmo/sync', { body: {} });
+      if (r.error) break;
+      changed += r.read;
+      if (!r.remaining || !r.read) break;
+    }
+  } catch { /* quiet: it tries again next time */ }
+  finally { venmoBusy = false; }
+  if (changed) await load();
 }
 let gmailBusy = false;
 async function runGmail(loud) {
@@ -135,7 +177,7 @@ async function runGuess(show) {
 
 // ---------- Amazon orders (pasted order history pages) ----------
 const AMZ = { orders: (() => { try { return JSON.parse(localStorage.amz || '[]'); } catch { return []; } })() };
-const isAmazonTx = (t) => !t.item && t.amount > 0 && /amazon|amzn/i.test(`${t.store} ${t.raw}`) && !/prime/i.test(`${t.store} ${t.raw}`);
+const isAmazonTx = (t) => !t.item && t.paid > 0 && /amazon|amzn/i.test(`${t.store} ${t.raw}`) && !/prime/i.test(`${t.store} ${t.raw}`);
 const dayN = (d) => Date.parse(d + 'T00:00:00Z') / 864e5;
 const itemLabel = (items) => { const u = [...new Set(items)]; return u.length <= 2 ? u.join(' + ') : `${u[0]} + ${u.length - 1} more`; };
 function amazonMatches() {
@@ -143,7 +185,7 @@ function amazonMatches() {
   const pairs = [];
   AMZ.orders.forEach((o, oi) => {
     for (const t of txs) {
-      if (t.amount !== o.total) continue;
+      if (t.paid !== o.total) continue;
       const d = dayN(t.date) - dayN(o.date); // the card is charged on or after the order date
       if (d >= -2 && d <= 10) pairs.push({ t, o, oi, d: Math.abs(d) });
     }
@@ -541,7 +583,13 @@ function rowHtml(t, showTab) {
   // item is the headline; the store moves to the line underneath (store alone if no item yet)
   const title = t.item || t.store || t.raw || '—';
   const trip = t.trip_id && S.view !== 'trips' ? tripById(t.trip_id) : null;
-  const sub = [t.item ? t.store || t.raw : '', trip ? `✈ ${trip.name}` : '', t.note].filter(Boolean).join(' · ');
+  const back = t.my_share != null ? venmoFor(t.id).reduce((a, v) => a + v.amount, 0) : 0;
+  const owed = t.my_share != null ? Math.max(0, t.paid - t.my_share) : 0;
+  const money2 = (c) => money(c, true);
+  const sub = [t.item ? t.store || t.raw : '', trip ? `✈ ${trip.name}` : '',
+    t.refunded ? `refunded ${money2(t.refunded)}${t.refunded >= t.paid ? '' : ` of ${money2(t.paid)}`}` : '',
+    t.my_share != null ? `split · paid ${money2(t.paid)} · ${back >= owed ? 'paid back ✓' : `${money2(back)} of ${money2(owed)} back`}` : '',
+    t.note].filter(Boolean).join(' · ');
   const picked = S.sel?.has(t.id);
   const right = S.sel
     ? `<span class="pick ${picked ? 'on' : ''}" aria-hidden="true">${picked ? '✓' : ''}</span>`
@@ -549,7 +597,7 @@ function rowHtml(t, showTab) {
     ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Confirm">✓</span>`
     : t.rating != null ? `<span class="rate r${t.rating}" title="${RATINGS[t.rating][1]}">${t.rating}</span>` : '<span class="rate none" title="not rated">·</span>';
   const meh = !pending && t.rating != null && t.rating <= 2;
-  return `<button class="row ${pending ? 'pending' : ''} ${picked ? 'picked' : ''} ${meh ? 'meh' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
+  return `<button class="row ${pending ? 'pending' : ''} ${picked ? 'picked' : ''} ${meh ? 'meh' : ''} ${S.focus === t.id ? 'kfocus' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
     <span class="d num">${shortDate(t.date)}</span>
     <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc(sub)}</div></span>
     <span class="right"><span class="amount num">${show(t.amount)}</span>${right}</span>
@@ -583,7 +631,10 @@ function viewSettings() {
       ${TABS.map((t) => `<div class="tabedit">
           <input class="input" value="${esc(t.label)}" data-act="renametab" data-tab="${t.id}" data-f="label" maxlength="24" aria-label="Tab name">
           <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description"></div>
-        ${catsFor(t.id).map((c) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
+        ${catsFor(t.id).map((c, i, arr) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
+          <button class="mv" data-act="catup" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(c.name)} up">↑</button>
+          <button class="mv" data-act="catdown" data-id="${c.id}" ${i < arr.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(c.name)} down">↓</button>
+          <select class="input cattab" data-act="cattab" data-id="${c.id}" aria-label="Group for ${esc(c.name)}">${TABS.map((x) => `<option value="${x.id}" ${x.id === c.tab ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
           <button class="x" data-act="delcat" data-id="${c.id}" aria-label="Remove ${esc(c.name)}">×</button></div>`).join('')}
         <button class="chip add" data-act="addcat" data-tab="${t.id}">+ add</button>`).join('')}
     </div>
@@ -607,7 +658,7 @@ function openSheet(t) {
   const pending = t?.status === 'pending';
   const f = isNew
     ? { date: today(), store: '', item: '', amount: '', tab: TABS.some((x) => x.id === S.view) ? S.view : 'spaces', category_id: typeof S.cat === 'number' ? S.cat : null, rating: null, note: '', account_id: null }
-    : { ...t, amount: (t.amount / 100).toFixed(2), tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
+    : { ...t, amount: (t.paid / 100).toFixed(2), share: t.my_share == null ? '' : (t.my_share / 100).toFixed(2), split: t.my_share != null, tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
   if (isNew && S.view === 'trips' && S.trip && tripById(S.trip)) { // logging from a trip: on that trip, dated inside it
     const tr = tripById(S.trip); f.trip_id = tr.id; f.tripSet = true;
     if (f.date < tr.start_date || f.date > tr.end_date) f.date = tr.end_date < today() ? tr.start_date : f.date < tr.start_date ? tr.start_date : f.date;
@@ -625,6 +676,7 @@ function openSheet(t) {
       ${(() => { const near = tripsNear(f.date, f.trip_id); return near.length ? tripPicker(near, f.trip_id) : ''; })()}
       <label class="f">worth it?</label>
       <div class="seg rating" id="f-rate">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${v}<small>${l}</small></button>`).join('')}</div>
+      ${splitBlock(t, f)}
       <button type="button" class="more-toggle" data-more="1">${f.more ? 'Hide details' : `More details · ${f.store ? esc(f.store) + ' · ' : ''}${esc(f.date)}`}</button>
       <div class="more" ${f.more ? '' : 'hidden'}>
         <div class="grid2">
@@ -644,6 +696,7 @@ function openSheet(t) {
   };
   const grab = () => {
     f.amount = $('#f-amount').value.replace(/[^0-9.]/g, '');
+    if ($('#f-share')) f.share = $('#f-share').value.replace(/[^0-9.]/g, '');
     f.store = $('#f-store').value.trim(); f.item = $('#f-item').value.trim();
     f.date = $('#f-date').value; f.note = $('#f-note').value.trim(); f.account_id = $('#f-acct').value || null;
   };
@@ -658,6 +711,7 @@ function openSheet(t) {
     grab();
     if (b.dataset.more) { f.more = !f.more; return draw(); }
     if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); f.tab = catById(f.category_id)?.tab || f.tab; return draw(); }
+    if (b.dataset.split) { f.split = !f.split; draw(); if (f.split) setTimeout(() => $('#f-share')?.focus(), 30); return; }
     if (b.dataset.trip) { const id = Number(b.dataset.trip) || null; f.trip_id = id; f.tripSet = true; return draw(); }
     if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
     if (b.dataset.newcat) {
@@ -670,6 +724,12 @@ function openSheet(t) {
         if (!amount && amount !== 0 || Number.isNaN(amount)) return toast('Add an amount');
         if (!f.date) return toast('Add a date');
         const payload = { account_id: f.account_id, date: f.date, store: f.store, item: f.item, amount, tab: f.tab, category_id: f.category_id, rating: f.rating, note: f.note };
+        if (f.split) {
+          const share = Math.round(parseFloat(f.share) * 100);
+          if (Number.isNaN(share)) return toast('Add how much was yours');
+          if (share > amount) return toast('Your share is more than the total');
+          payload.my_share = share;
+        } else payload.my_share = null;
         if (f.tripSet) payload.trip_id = f.trip_id || null; // only when picked, so dates keep doing it otherwise
         if (isNew) await api('/tx', { body: payload });
         else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
@@ -831,6 +891,20 @@ document.addEventListener('click', async (e) => {
       const name = prompt(`New category in ${TABS.find((t) => t.id === tab).label}:`);
       if (name?.trim()) { await api('/categories', { body: { tab, name } }); await load(); if (S.view === 'settings') fillImportCats(); }
     }
+    else if (a === 'catup' || a === 'catdown') {
+      const c = catById(Number(el.dataset.id));
+      const ids = catsFor(c.tab).map((x) => x.id);
+      const i = ids.indexOf(c.id), j = a === 'catup' ? i - 1 : i + 1;
+      if (j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      // reorder locally right away, then save
+      const all = S.data.categories, pos = Object.fromEntries(ids.map((id, k) => [id, k]));
+      all.sort((x, y) => (x.tab === c.tab && y.tab === c.tab ? pos[x.id] - pos[y.id] : 0));
+      ids.forEach((id, k) => { catById(id).sort = k; });
+      render();
+      $(`[data-act=${a}][data-id="${c.id}"]`)?.focus();
+      await api('/categories/order', { method: 'PUT', body: { ids } });
+    }
     else if (a === 'delcat') {
       const c = catById(Number(el.dataset.id));
       if (confirm(`Remove "${c.name}"? Its purchases stay, uncategorized.`)) { await api('/categories/' + c.id, { method: 'DELETE' }); await load(); fillImportCats(); }
@@ -898,13 +972,43 @@ document.addEventListener('change', async (e) => {
       if (f === 'label') render();
     } catch (err) { toast(err.message); }
   }
+  if (e.target.dataset.act === 'cattab') {
+    const c = catById(Number(e.target.dataset.id)); const tab = e.target.value;
+    try {
+      await api('/categories/' + c.id, { method: 'PATCH', body: { tab } });
+      toast(`Moved ${c.name} to ${TABS.find((x) => x.id === tab).label}`); await load(); fillImportCats();
+    } catch (err) { toast(err.message); }
+  }
   if (e.target.dataset.act === 'renamecat') {
     const name = e.target.value.trim(); if (!name) return;
     await api('/categories/' + e.target.dataset.id, { method: 'PATCH', body: { name } }).catch((err) => toast(err.message));
     catById(Number(e.target.dataset.id)).name = name.toLowerCase(); toast('Renamed');
   }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#sheet-root').innerHTML = ''; });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { $('#sheet-root').innerHTML = ''; if (S.focus) { S.focus = null; render(); } return; }
+  // Rate from the keyboard: arrows (or j/k) move through the list, 0-3 rate the highlighted purchase, Enter opens it
+  if ($('#sheet-root').innerHTML || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+  const ids = visibleIds();
+  if (!ids.length) return;
+  let i = ids.indexOf(S.focus);
+  if (['ArrowDown', 'ArrowUp', 'j', 'k'].includes(e.key)) {
+    e.preventDefault();
+    i = i < 0 ? 0 : Math.max(0, Math.min(ids.length - 1, i + (e.key === 'ArrowDown' || e.key === 'j' ? 1 : -1)));
+    S.focus = ids[i]; render(); scrollToFocus(); return;
+  }
+  if (/^[0-3]$/.test(e.key)) {
+    if (i < 0) { S.focus = ids[0]; i = 0; }
+    const t = S.data.transactions.find((x) => x.id === S.focus);
+    if (!t) return;
+    const rating = Number(e.key);
+    t.rating = t.rating === rating ? null : rating; render(); scrollToFocus();
+    api('/tx/' + t.id, { method: 'PATCH', body: { rating: t.rating } }).catch((err) => toast(err.message));
+    return;
+  }
+  if (e.key === 'Enter' && i >= 0) { e.preventDefault(); openSheet(S.data.transactions.find((x) => x.id === S.focus)); }
+});
+function scrollToFocus() { $(`#app .row[data-id="${S.focus}"]`)?.scrollIntoView({ block: 'nearest' }); }
 document.addEventListener('submit', async (e) => {
   if (e.target.dataset.form !== 'note') return;
   e.preventDefault();
@@ -936,6 +1040,7 @@ load().then(() => {
   if (msg) toast(msg);
   // catch up on receipts the daily sync didn't get to; loud right after connecting
   runGmail(gmailReturn === 'connected');
+  runVenmo();
   runReturns(false);
   runGuess();
 }).catch(() => {});

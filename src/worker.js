@@ -416,6 +416,129 @@ async function amazonParse(env, text) {
 // A refund is a bank credit (negative amount) from the same merchant, on or after the purchase,
 // for no more than was paid. Exact amounts win; otherwise the largest one that fits (partial refund).
 
+// ---------- refunds on any purchase ----------
+// A bank credit is a refund when it comes from a store you bought from in the 4 months before it,
+// for no more than is left of that purchase. A credit that already paid back a return goes to that
+// purchase. Paychecks, transfers, card payments and the like are never refunds.
+const NOT_REFUND = /payroll|transfer|payment|thank you|interest|zelle|venmo|moneylink|rebate|deposit|cash ?back|redemption|dividend|des:/i;
+async function matchPurchaseRefunds(env) {
+  await env.DB.prepare(
+    'UPDATE transactions SET refund_of=(SELECT r.tx_id FROM returns r WHERE r.refund_tx_id=transactions.id) WHERE refund_of IS NULL AND id IN (SELECT refund_tx_id FROM returns WHERE refund_tx_id IS NOT NULL)').run();
+  const { results: credits } = await env.DB.prepare(
+    "SELECT id,date,store,raw,amount FROM transactions WHERE amount<0 AND refund_of IS NULL AND date>=date('now','-200 days') ORDER BY date").all();
+  const todo = credits.filter((c) => !NOT_REFUND.test(`${c.store} ${c.raw}`));
+  if (!todo.length) return;
+  const { results: buys } = await env.DB.prepare(
+    `SELECT t.id,t.date,t.store,t.raw,t.amount, t.amount + COALESCE((SELECT SUM(r.amount) FROM transactions r WHERE r.refund_of=t.id),0) left_
+     FROM transactions t WHERE t.amount>0 AND t.status!='ignored' AND t.date>=date(?,'-125 days')`).bind(todo[0].date).all();
+  const stmts = [];
+  for (const c of todo) {
+    const words = tokens(`${c.store} ${c.raw}`);
+    const fits = buys.filter((b) => b.date <= c.date && dayDiff(b.date, c.date) <= 120 && b.left_ >= -c.amount &&
+      merchantWords(b).some((w) => words.includes(w)));
+    if (!fits.length) continue;
+    const pick = fits.find((b) => b.left_ === -c.amount) || fits.sort((a, b) => b.date.localeCompare(a.date))[0];
+    pick.left_ += c.amount;
+    stmts.push(env.DB.prepare('UPDATE transactions SET refund_of=? WHERE id=?').bind(pick.id, c.id));
+  }
+  for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+}
+const dayDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
+// ---------- Venmo (read from Gmail) ----------
+// Venmo emails every payment. Money you get ("X paid you") pays back purchases you split with
+// friends; money you send ("You paid X") is spending your bank never sees, so it comes in as a
+// purchase to review. Each email is read once.
+const VENMO_IN = [/^(.+?) paid you \$([\d,]+\.\d\d)/i, /^(.+?) paid your \$([\d,]+\.\d\d) request/i, /^(.+?) completed your .*?\$([\d,]+\.\d\d)/i];
+const VENMO_OUT = [/^you paid (.+?) \$([\d,]+\.\d\d)/i, /^you completed (.+?)'s .*?\$([\d,]+\.\d\d)/i];
+function parseVenmo(subject, snippet) {
+  for (const [dir, list] of [['in', VENMO_IN], ['out', VENMO_OUT]]) for (const re of list) {
+    const m = subject.match(re);
+    if (m) {
+      const amount = Math.round(parseFloat(m[2].replace(/,/g, '')) * 100);
+      let note = (snippet || '').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+      const i = note.indexOf(m[2]); if (i >= 0) note = note.slice(i + m[2].length);
+      note = note.replace(/^[\s.:–-]+/, '').split(/\s{2,}| Transfer Date| See transaction| Payment ID/i)[0].trim().slice(0, 80);
+      return { dir, name: m[1].trim().slice(0, 60), amount, note };
+    }
+  }
+  return null;
+}
+async function venmoSync(env) {
+  if (!gid(env) || !(await getSetting(env, 'gmail_refresh'))) return { error: 'Gmail is not connected' };
+  const token = await gmailToken(env);
+  const auth = { authorization: `Bearer ${token}` };
+  const since = Math.floor(Date.now() / 1000) - 400 * 86400;
+  const list = async (page) => {
+    const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=100&q=${encodeURIComponent(`from:venmo@venmo.com after:${since}`)}${page ? `&pageToken=${page}` : ''}`, { headers: auth });
+    if (!r.ok) throw new Error(`Gmail search failed (${r.status})`);
+    return r.json();
+  };
+  const seen = async (ids) => {
+    if (!ids.length) return new Set();
+    const { results } = await env.DB.prepare(`SELECT gmail_id FROM venmo WHERE gmail_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+    return new Set(results.map((r) => r.gmail_id));
+  };
+  const first = await list();
+  let ids = (first.messages || []).map((m) => m.id);
+  let had = await seen(ids);
+  let todo = ids.filter((id) => !had.has(id));
+  let back = await getSetting(env, 'venmo_page');
+  if (back == null) back = first.nextPageToken || 'done';
+  if (todo.length < 30 && back !== 'done') {
+    const older = await list(back);
+    const more = (older.messages || []).map((m) => m.id);
+    had = await seen(more);
+    todo.push(...more.filter((id) => !had.has(id)));
+    back = older.nextPageToken || 'done';
+  }
+  await setSetting(env, 'venmo_page', back);
+  const batch = todo.slice(0, 30);
+  const got = await Promise.all(batch.map(async (id) => {
+    const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=Subject`, { headers: auth });
+    if (!r.ok) return null;
+    const msg = await r.json();
+    const subject = (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === 'subject')?.value || '';
+    const date = new Date(Number(msg.internalDate)).toISOString().slice(0, 10);
+    return { id, date, ...(parseVenmo(subject, msg.snippet) || { dir: 'skip', name: '', amount: 0, note: subject.slice(0, 80) }) };
+  }));
+  const stmts = [];
+  let added = 0;
+  for (const v of got.filter(Boolean)) {
+    stmts.push(env.DB.prepare('INSERT OR IGNORE INTO venmo(gmail_id,date,dir,name,amount,note) VALUES(?,?,?,?,?,?)').bind(v.id, v.date, v.dir, v.name, v.amount, v.note));
+    if (v.dir !== 'out') continue;
+    // skip it when the bank already shows this Venmo payment
+    const dupe = await env.DB.prepare("SELECT 1 FROM transactions WHERE source!='venmo' AND amount=? AND (raw LIKE '%venmo%' OR store LIKE '%venmo%') AND date BETWEEN date(?,'-4 days') AND date(?,'+4 days') LIMIT 1")
+      .bind(v.amount, v.date, v.date).first();
+    if (dupe) continue;
+    added++;
+    stmts.push(env.DB.prepare("INSERT OR IGNORE INTO transactions(ext_id,date,store,item,raw,amount,status,source) VALUES(?,?,?,?,?,?,'pending','venmo')")
+      .bind('venmo:' + v.id, v.date, `Venmo · ${v.name}`, v.note, `VENMO to ${v.name} ${v.note}`.trim(), v.amount));
+  }
+  for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+  if (added) await resuggest(env);
+  await matchVenmo(env);
+  return { read: got.filter(Boolean).length, added, remaining: Math.max(0, todo.length - batch.length) + (back !== 'done' ? 1 : 0) };
+}
+// Money friends sent goes to the split purchase it most likely pays back: one from up to 3 days
+// after to 60 days before the payment that still has that much owed, nearest in time first.
+async function matchVenmo(env) {
+  const { results: pays } = await env.DB.prepare("SELECT gmail_id,date,amount FROM venmo WHERE dir='in' AND tx_id IS NULL ORDER BY date").all();
+  if (!pays.length) return;
+  const { results: splits } = await env.DB.prepare(
+    `SELECT t.id,t.date,t.amount - t.my_share - COALESCE((SELECT SUM(v.amount) FROM venmo v WHERE v.tx_id=t.id),0) owed
+     FROM transactions t WHERE t.my_share IS NOT NULL AND t.status!='ignored' AND t.amount > t.my_share`).all();
+  const stmts = [];
+  for (const p of pays) {
+    const fits = splits.filter((t) => t.owed >= p.amount && dayDiff(t.date, p.date) >= -3 && dayDiff(t.date, p.date) <= 60)
+      .sort((a, b) => Math.abs(dayDiff(a.date, p.date)) - Math.abs(dayDiff(b.date, p.date)));
+    if (!fits.length) continue;
+    fits[0].owed -= p.amount;
+    stmts.push(env.DB.prepare('UPDATE venmo SET tx_id=? WHERE gmail_id=?').bind(fits[0].id, p.gmail_id));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+}
+
 // ---------- trips ----------
 // A trip has a start and end date. Purchases in that range are put on it automatically when they are
 // day-to-day spending (moments), travel (a category named like trip/travel) or not sorted yet, so rent
@@ -605,7 +728,7 @@ async function api(req, env, url) {
     const [cats, accts, txs, conn, last] = await Promise.all([
       env.DB.prepare('SELECT * FROM categories ORDER BY tab, sort, id').all(),
       env.DB.prepare('SELECT * FROM accounts ORDER BY org, name').all(),
-      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source,trip_id,trip_set FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
+      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source,trip_id,trip_set,my_share,(SELECT -SUM(r.amount) FROM transactions r WHERE r.refund_of=transactions.id) refunded FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
       getSetting(env, 'simplefin_url'),
       getSetting(env, 'last_sync'),
     ]);
@@ -613,28 +736,32 @@ async function api(req, env, url) {
     const gmail = { ready: !!(gid(env) && gsecret(env)), connected: !!gm.gmail_refresh, email: gm.gmail_email || '', error: gm.gmail_error || '' };
     const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
     await matchRefunds(env);
+    await matchPurchaseRefunds(env);
+    await matchVenmo(env);
     const returns = (await env.DB.prepare(
       'SELECT r.id, r.tx_id, r.due_date, r.method, r.dropped_off, r.paid_manual, r.gmail_id, r.gmail_checked, r.created_at, ' +
       't.date, t.store, t.item, t.raw, t.amount, rt.date refund_date, -rt.amount refund_amount ' +
       'FROM returns r JOIN transactions t ON t.id=r.tx_id LEFT JOIN transactions rt ON rt.id=r.refund_tx_id ORDER BY r.due_date IS NULL, r.due_date, r.id'
     ).all()).results;
     const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date FROM trips ORDER BY start_date DESC, id DESC').all()).results;
-    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, trips, guessNotes: await guessNotes(env) });
+    const venmo = (await env.DB.prepare("SELECT gmail_id id, date, name, amount, note, tx_id FROM venmo WHERE dir='in' AND date>=date('now','-400 days') ORDER BY date DESC").all()).results;
+    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
   }
 
   // --- transactions ---
   if (path === '/tx' && method === 'POST') {
     const t = body;
     const r = await env.DB.prepare(
-      "INSERT INTO transactions(account_id,date,store,item,amount,tab,category_id,rating,note,status,source,trip_id,trip_set) VALUES(?,?,?,?,?,?,?,?,?,'confirmed','manual',?,?) RETURNING id"
+      "INSERT INTO transactions(account_id,date,store,item,amount,tab,category_id,rating,note,status,source,trip_id,trip_set,my_share) VALUES(?,?,?,?,?,?,?,?,?,'confirmed','manual',?,?,?) RETURNING id"
     ).bind(t.account_id || null, t.date, t.store || '', t.item || '', Math.round(t.amount), t.tab, t.category_id || null, t.rating ?? null, t.note || '',
-      'trip_id' in t ? t.trip_id || null : null, 'trip_id' in t ? 1 : 0).first();
+      'trip_id' in t ? t.trip_id || null : null, 'trip_id' in t ? 1 : 0, t.my_share == null ? null : Math.round(t.my_share)).first();
     return json({ id: r.id });
   }
   if ((m = path.match(/^\/tx\/(\d+)$/)) && method === 'PATCH') {
     const id = Number(m[1]);
-    const allowed = ['account_id', 'date', 'store', 'item', 'amount', 'tab', 'category_id', 'rating', 'note', 'status', 'trip_id'];
+    const allowed = ['account_id', 'date', 'store', 'item', 'amount', 'tab', 'category_id', 'rating', 'note', 'status', 'trip_id', 'my_share'];
     const keys = allowed.filter((k) => k in body);
+    if ('my_share' in body) body.my_share = body.my_share == null || body.my_share === '' ? null : Math.max(0, Math.round(Number(body.my_share)));
     if ('trip_id' in body) { body.trip_id = body.trip_id ? Number(body.trip_id) : null; body.trip_set = 1; keys.push('trip_set'); }
     if (!keys.length) return bad('Nothing to change');
     if (body.status && !['pending', 'confirmed', 'ignored'].includes(body.status)) return bad('Bad status');
@@ -761,8 +888,23 @@ async function api(req, env, url) {
     return json(r);
   }
   if ((m = path.match(/^\/categories\/(\d+)$/)) && method === 'PATCH') {
-    await env.DB.prepare('UPDATE categories SET name=COALESCE(?,name), sort=COALESCE(?,sort) WHERE id=?')
-      .bind(body.name?.trim().toLowerCase() ?? null, body.sort ?? null, Number(m[1])).run();
+    const id = Number(m[1]);
+    if (body.tab != null) { // move to another tab: goes last there, and its purchases move with it
+      if (!TABS.includes(body.tab)) return bad('Unknown tab');
+      await env.DB.batch([
+        env.DB.prepare('UPDATE categories SET tab=?, sort=(SELECT COALESCE(MAX(sort),0)+1 FROM categories WHERE tab=?) WHERE id=?').bind(body.tab, body.tab, id),
+        env.DB.prepare('UPDATE transactions SET tab=? WHERE category_id=?').bind(body.tab, id),
+      ]);
+    }
+    if (body.name != null || body.sort != null)
+      await env.DB.prepare('UPDATE categories SET name=COALESCE(?,name), sort=COALESCE(?,sort) WHERE id=?')
+        .bind(body.name?.trim().toLowerCase() ?? null, body.sort ?? null, id).run();
+    return json({ ok: true });
+  }
+  if (path === '/categories/order' && method === 'PUT') { // ids of one tab, in the new order
+    const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger);
+    if (!ids.length) return bad('Nothing to order');
+    await env.DB.batch(ids.map((id, i) => env.DB.prepare('UPDATE categories SET sort=? WHERE id=?').bind(i, id)));
     return json({ ok: true });
   }
   if ((m = path.match(/^\/categories\/(\d+)$/)) && method === 'DELETE') {
@@ -805,6 +947,7 @@ async function api(req, env, url) {
 
   // --- Gmail ---
   if (path === '/gmail/match' && method === 'POST') return json(await gmailMatch(env));
+  if (path === '/venmo/sync' && method === 'POST') return json(await venmoSync(env));
   if (path === '/guess' && method === 'POST') return json(await aiGuess(env));
   if (path === '/guess/notes' && method === 'PUT') {
     const notes = (Array.isArray(body.notes) ? body.notes : []).map((n) => String(n).trim().slice(0, 300)).filter(Boolean).slice(0, 40);
