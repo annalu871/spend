@@ -14,6 +14,16 @@ const money = (c, cents = true) => {
   const whole = Math.abs(v % 1) < 0.005;
   return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: cents && !whole ? 2 : 0, maximumFractionDigits: cents && !whole ? 2 : 0 });
 };
+// display rounding: 'exact' cents, or round up to the next $1 / $5. Stored amounts stay exact;
+// sums add the exact amounts first and only the result is rounded.
+const ROUNDS = [['exact', 'exact'], ['1', '$1'], ['5', '$5']];
+const roundUp = (c) => {
+  if (S.round === 'exact' || !(c > 0)) return c;
+  const step = Number(S.round) * 100;
+  return Math.ceil(c / step) * step;
+};
+const show = (c) => money(roundUp(c), S.round === 'exact');
+const roundToggle = () => `<div class="modes" aria-label="Rounding">${ROUNDS.map(([v, l]) => `<button data-act="round" data-r="${v}" class="${S.round === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const shortDate = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const today = () => new Date().toLocaleDateString('en-CA');
 function toast(msg) {
@@ -34,7 +44,7 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view || 'spaces', mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null };
+const S = { data: null, view: localStorage.view || 'spaces', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null };
 const cats = () => S.data.categories;
 const catById = (id) => cats().find((c) => c.id === id);
 const catsFor = (tab) => cats().filter((c) => c.tab === tab);
@@ -96,16 +106,16 @@ function viewTab(tab) {
   const list = S.cat == null ? all : all.filter((t) => (S.cat === 'none' ? t.category_id == null : t.category_id === S.cat));
 
   return `
-    <div class="top"><h1>${meta.label}</h1></div>
+    <div class="top"><h1>${meta.label}</h1>${roundToggle()}</div>
     ${periodBar()}
     <div class="summary">
-      <div class="total num">${money(total, false)}<small>${meta.hint}${pendingAmt ? ` · +${money(pendingAmt, false)} to review` : ''}</small></div>
+      <div class="total num">${show(total)}<small>${meta.hint}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
       <div class="worth">worth it<b class="num">${avg == null ? '–' : avg.toFixed(1)}<span style="color:var(--faint);font-weight:400">/3</span></b></div>
     </div>
     <div class="chips">
       <button class="chip ${S.cat == null ? 'on' : ''}" data-act="cat" data-c="">all</button>
-      ${catsFor(tab).map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${money(byCat.get(c.id) || 0, false)}</span></button>`).join('')}
-      ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${money(byCat.get(null), false)}</span></button>` : ''}
+      ${catsFor(tab).map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${show(byCat.get(c.id) || 0)}</span></button>`).join('')}
+      ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="${tab}">+ category</button>
     </div>
     ${list.length ? grouped(list) : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
@@ -114,7 +124,7 @@ function viewTab(tab) {
 function viewInbox(pending) {
   const guessed = pending.filter((t) => t.category_id != null || t.skip_suggested).length;
   return `
-    <div class="top"><h1>to review</h1></div>
+    <div class="top"><h1>to review</h1>${roundToggle()}</div>
     <p style="color:var(--muted);margin:-6px 0 16px;font-size:14px">Grey rows came in from your bank. Tap ✓ to accept the guess, or tap the row to change it.</p>
     ${guessed ? `<div class="banner"><span><b>${guessed}</b> have a guess</span><button class="btn small" data-act="confirmall">Accept all guesses</button></div>` : ''}
     ${pending.length ? grouped(pending, true) : '<div class="empty">All caught up.</div>'}`;
@@ -129,7 +139,7 @@ function grouped(list, showTab = false) {
   }
   return [...groups].map(([k, rows]) => {
     const sum = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
-    return `<div class="month-h"><span>${MONTHS[Number(k.slice(5)) - 1]} ${k.slice(0, 4)}</span><span class="num">${sum ? money(sum, false) : ''}</span></div>
+    return `<div class="month-h"><span>${MONTHS[Number(k.slice(5)) - 1]} ${k.slice(0, 4)}</span><span class="num">${sum ? show(sum) : ''}</span></div>
       <div class="list">${rows.map((t) => rowHtml(t, showTab)).join('')}</div>`;
   }).join('');
 }
@@ -141,14 +151,16 @@ function rowHtml(t, showTab) {
   if (pending && t.skip_suggested) tag = '<span class="tag">not spending?</span>';
   else if (c) tag = `<span class="tag">${showTab ? esc(TABS.find((x) => x.id === c.tab).label) + ' · ' : ''}${esc(c.name)}${pending ? '?' : ''}</span>`;
   else if (pending) tag = '<span class="tag">needs a category</span>';
-  const sub = [t.item, t.note].filter(Boolean).join(' · ');
+  // item is the headline; the store moves to the line underneath (store alone if no item yet)
+  const title = t.item || t.store || t.raw || '—';
+  const sub = [t.item ? t.store || t.raw : '', t.note].filter(Boolean).join(' · ');
   const right = pending
     ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Confirm">✓</span>`
     : t.rating != null ? `<span class="rate r${t.rating}" title="${RATINGS[t.rating][1]}">${t.rating}</span>` : '<span class="rate none" title="not rated">·</span>';
   return `<button class="row ${pending ? 'pending' : ''}" data-act="open" data-id="${t.id}">
     <span class="d num">${shortDate(t.date)}</span>
-    <span class="main"><div class="store">${esc(t.store || t.raw || '—')}</div><div class="sub">${tag}${esc(sub)}</div></span>
-    <span class="right"><span class="amount num">${money(t.amount)}</span>${right}</span>
+    <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc(sub)}</div></span>
+    <span class="right"><span class="amount num">${show(t.amount)}</span>${right}</span>
   </button>`;
 }
 
@@ -208,11 +220,11 @@ function openSheet(t) {
       <h2>${isNew ? 'Log a purchase' : pending ? 'Review' : 'Edit'}</h2>
       ${t?.raw ? `<div class="rawdesc">${esc(t.raw)}</div>` : ''}
       <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
+      <label class="f">item</label><input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?">
       <div class="grid2">
         <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
         <div><label class="f">date</label><input class="input" id="f-date" type="date" value="${esc(f.date)}"></div>
       </div>
-      <label class="f">item</label><input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?">
       <label class="f">tab</label>
       <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${x.label}</button>`).join('')}</div>
       <label class="f">category</label>
@@ -361,6 +373,7 @@ document.addEventListener('click', async (e) => {
   try {
     if (a === 'view') { S.view = el.dataset.v; S.cat = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; render(); }
+    else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
     else if (a === 'step') step(Number(el.dataset.d));
     else if (a === 'cat') { const c = el.dataset.c; S.cat = c === '' ? null : c === 'none' ? 'none' : Number(c); render(); }
     else if (a === 'new') openSheet(null);

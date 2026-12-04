@@ -12,8 +12,6 @@ const SESSION_DAYS = 60;
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 const bad = (msg, status = 400) => json({ error: msg }, status);
-// every purchase is rounded up to the next whole dollar (cents in, cents out)
-const roundUp = (cents) => (cents > 0 ? Math.ceil(cents / 100) * 100 : cents);
 
 async function hmac(secret, msg) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -120,13 +118,15 @@ async function sync(env) {
     ).bind(a.id, a.name, a.org?.name || a.org?.domain || '', Math.round(parseFloat(a.balance) * 100), new Date(a['balance-date'] * 1000).toISOString()));
     for (const t of a.transactions || []) {
       seen++;
-      const cents = roundUp(Math.round(-parseFloat(t.amount) * 100)); // spending is positive
+      const cents = Math.round(-parseFloat(t.amount) * 100); // spending is positive
       const raw = [t.description, t.memo].filter(Boolean).join(' ').trim();
       const date = new Date((t.transacted_at || t.posted) * 1000).toISOString().slice(0, 10);
       // money coming in (refunds, paychecks, transfers in) is stored but hidden
       const status = cents > 0 ? 'pending' : 'ignored';
       stmts.push(env.DB.prepare(
-        "INSERT OR IGNORE INTO transactions(ext_id,account_id,date,store,item,raw,amount,status,source) VALUES(?,?,?,?,?,?,?,?,'simplefin')"
+        "INSERT INTO transactions(ext_id,account_id,date,store,item,raw,amount,status,source) VALUES(?,?,?,?,?,?,?,?,'simplefin') " +
+        // restores exact cents on rows that were once stored rounded up to the dollar; nothing else is touched
+        "ON CONFLICT(ext_id) DO UPDATE SET amount=excluded.amount WHERE transactions.amount != excluded.amount AND transactions.amount = ((excluded.amount + 99) / 100) * 100"
       ).bind(`${a.id}:${t.id}`, a.id, date, t.payee || cleanStore(raw), '', raw, cents, status));
     }
   }
@@ -171,7 +171,7 @@ async function api(req, env, url) {
     const t = body;
     const r = await env.DB.prepare(
       "INSERT INTO transactions(date,store,item,amount,tab,category_id,rating,note,status,source) VALUES(?,?,?,?,?,?,?,?,'confirmed','manual') RETURNING id"
-    ).bind(t.date, t.store || '', t.item || '', roundUp(Math.round(t.amount)), t.tab, t.category_id || null, t.rating ?? null, t.note || '').first();
+    ).bind(t.date, t.store || '', t.item || '', Math.round(t.amount), t.tab, t.category_id || null, t.rating ?? null, t.note || '').first();
     return json({ id: r.id });
   }
   if ((m = path.match(/^\/tx\/(\d+)$/)) && method === 'PATCH') {
@@ -179,7 +179,6 @@ async function api(req, env, url) {
     const allowed = ['date', 'store', 'item', 'amount', 'tab', 'category_id', 'rating', 'note', 'status'];
     const keys = allowed.filter((k) => k in body);
     if (!keys.length) return bad('Nothing to change');
-    if ('amount' in body) body.amount = roundUp(Math.round(Number(body.amount) || 0));
     if (body.status && !['pending', 'confirmed', 'ignored'].includes(body.status)) return bad('Bad status');
     await env.DB.prepare(`UPDATE transactions SET ${keys.map((k) => `${k}=?`).join(',')}, skip_suggested=0 WHERE id=?`)
       .bind(...keys.map((k) => body[k]), id).run();
@@ -226,7 +225,7 @@ async function api(req, env, url) {
     const rows = Array.isArray(body.rows) ? body.rows : [];
     const stmts = rows.map((r) => env.DB.prepare(
       "INSERT INTO transactions(date,store,item,amount,tab,category_id,rating,note,status,source) VALUES(?,?,?,?,?,?,?,?,'confirmed','import')"
-    ).bind(r.date, r.store || '', r.item || '', roundUp(Math.round(r.amount || 0)), r.tab, r.category_id || null, r.rating ?? null, r.note || ''));
+    ).bind(r.date, r.store || '', r.item || '', Math.round(r.amount || 0), r.tab, r.category_id || null, r.rating ?? null, r.note || ''));
     for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
     await resuggest(env);
     return json({ imported: stmts.length });
