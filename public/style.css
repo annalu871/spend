@@ -99,6 +99,7 @@ nav.tabs button.on { color: var(--ink); font-weight: 600; }
 
 /* buttons + forms */
 .btn { padding: 10px 16px; border-radius: 10px; background: var(--ink); color: var(--bg); font-weight: 550; }
+.section a.btn, a.btn { display: inline-block; text-decoration: none; color: var(--bg); }
 .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
 .btn.small { padding: 6px 12px; font-size: 13px; }
 .btn.danger { background: transparent; color: var(--r0); }

@@ -73,6 +73,38 @@ async function load() {
   render();
 }
 
+// ---------- Gmail receipts ----------
+function gmailSection() {
+  const g = S.data.gmail || {};
+  return `<div class="section">
+      <h3>Gmail receipts</h3>
+      ${g.connected ? `
+        <p>Connected to <b>${esc(g.email)}</b>. Each sync looks for a receipt email with the same amount and fills in what you bought.</p>
+        <div class="row-flex" style="margin-top:12px"><button class="btn small" data-act="gmailmatch">Check receipts now</button>
+        <button class="btn small ghost" data-act="gmaildisconnect">Disconnect</button></div>` : `
+        <p>${g.error ? `<b>${esc(g.error)}</b> ` : ''}Let spend read receipt emails to fill in what each purchase was. Read-only: it never sends, deletes or changes mail.</p>
+        ${g.ready ? '<div style="margin-top:10px"><a class="btn" href="/api/gmail/start">Connect Gmail</a></div>' : '<p>Add the Google client ID and secret to the worker first.</p>'}`}
+    </div>`;
+}
+let gmailBusy = false;
+async function runGmail(loud) {
+  if (gmailBusy || !S.data?.gmail?.connected) return;
+  gmailBusy = true;
+  let filled = 0;
+  try {
+    for (let i = 0; i < 100; i++) {
+      const r = await api('/gmail/match', { body: {} });
+      if (r.error) { if (loud) toast(r.error); break; }
+      filled += r.filled;
+      if (!r.remaining || !r.checked) break;
+      if (loud) toast(`Reading receipts… ${r.remaining} left`);
+    }
+    if (filled || loud) toast(filled ? `Gmail filled in ${filled} purchase${filled === 1 ? '' : 's'}` : 'No new receipts found');
+  } catch (err) { if (loud && err.message !== 'signed out') toast(err.message); }
+  finally { gmailBusy = false; }
+  if (filled || loud) { await load(); if (S.view === 'settings') fillImportCats(); }
+}
+
 // ---------- views ----------
 function render() {
   if (!S.data) return;
@@ -188,6 +220,7 @@ function viewSettings() {
         <textarea class="input" id="sf-token" rows="3" placeholder="paste setup token"></textarea>
         <div style="margin-top:10px"><button class="btn" data-act="connect">Connect</button></div>`}
     </div>
+    ${gmailSection()}
     <div class="section">
       <h3>Categories</h3>
       <p>Rename or remove categories in each tab. Removing one keeps its purchases, just uncategorized.</p>
@@ -414,6 +447,11 @@ document.addEventListener('click', async (e) => {
       const r = await api('/sync', { body: {} });
       if (r.error) throw new Error(r.error);
       toast(r.errors?.length ? r.errors.join(' ') : 'Synced'); await load(); fillImportCats();
+      runGmail(true);
+    }
+    else if (a === 'gmailmatch') { el.disabled = true; el.textContent = 'Checking…'; await runGmail(true); }
+    else if (a === 'gmaildisconnect') {
+      if (confirm('Disconnect Gmail? Items already filled in stay.')) { await api('/gmail/disconnect', { body: {} }); await load(); fillImportCats(); }
     }
     else if (a === 'disconnect') {
       if (confirm('Disconnect SimpleFIN? Your saved purchases stay.')) { await api('/simplefin/disconnect', { body: {} }); await load(); fillImportCats(); }
@@ -445,4 +483,12 @@ function renderLogin() {
   };
 }
 
-load().then(() => { if (S.view === 'settings') fillImportCats(); }).catch(() => {});
+const gmailReturn = new URLSearchParams(location.search).get('gmail');
+if (gmailReturn) { history.replaceState(null, '', '/'); S.view = 'settings'; }
+load().then(() => {
+  if (S.view === 'settings') fillImportCats();
+  const msg = { expired: 'Gmail sign-in timed out. Try again.', cancelled: 'Gmail not connected', failed: "Google didn't finish connecting. Try again." }[gmailReturn];
+  if (msg) toast(msg);
+  // catch up on receipts the daily sync didn't get to; loud right after connecting
+  runGmail(gmailReturn === 'connected');
+}).catch(() => {});

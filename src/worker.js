@@ -136,6 +136,93 @@ async function sync(env) {
   return { ok: true, seen, errors: data.errors || [] };
 }
 
+// ---------- Gmail receipts ----------
+// Finds the receipt email for a bank purchase (same amount, within a few days) and
+// asks a small model what was bought. Only fills `item` when it is empty.
+const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+const GMAIL_BATCH = 8; // purchases per request: ~3 outside calls each, well under the 50 a run may make
+const AI_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
+const gid = (env) => env.GOOGLE_CLIENT_ID || env.Google_client_id;
+const gsecret = (env) => env.GOOGLE_CLIENT_SECRET || env.Google_client_secret;
+const redirectUri = (url) => `${url.origin}/api/gmail/callback`;
+
+async function gmailToken(env) {
+  const cached = JSON.parse((await getSetting(env, 'gmail_access')) || 'null');
+  if (cached && cached.exp > Date.now() + 60e3) return cached.t;
+  const refresh = await getSetting(env, 'gmail_refresh');
+  if (!refresh) return null;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({ client_id: gid(env), client_secret: gsecret(env), refresh_token: refresh, grant_type: 'refresh_token' }),
+  });
+  const j = await res.json();
+  if (!res.ok) {
+    if (j.error === 'invalid_grant') { // Google dropped the login (expired or revoked)
+      await env.DB.prepare("DELETE FROM settings WHERE key IN ('gmail_refresh','gmail_access')").run();
+      await setSetting(env, 'gmail_error', 'Gmail logged out. Connect it again.');
+    }
+    throw new Error(`Gmail sign-in failed (${j.error || res.status})`);
+  }
+  await setSetting(env, 'gmail_access', JSON.stringify({ t: j.access_token, exp: Date.now() + j.expires_in * 1000 }));
+  return j.access_token;
+}
+
+const b64url = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
+function emailText(payload) {
+  const parts = [];
+  const walk = (p) => { if (!p) return; if (p.body?.data) parts.push([p.mimeType, p.body.data]); (p.parts || []).forEach(walk); };
+  walk(payload);
+  const plain = parts.find(([t]) => t === 'text/plain');
+  if (plain) return b64url(plain[1]);
+  const html = parts.find(([t]) => t === 'text/html');
+  if (!html) return '';
+  return b64url(html[1])
+    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&[a-z#0-9]+;/gi, ' ');
+}
+
+function dollars(c) { return (c / 100).toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ','); }
+
+async function receiptItem(env, token, t) {
+  const amt = dollars(t.amount);
+  const day = Date.parse(t.date + 'T12:00:00Z') / 1000;
+  const q = `"${amt}" after:${day - 5 * 86400} before:${day + 3 * 86400}`;
+  const auth = { authorization: `Bearer ${token}` };
+  const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=3&q=${encodeURIComponent(q)}`, { headers: auth });
+  if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
+  const ids = ((await list.json()).messages || []).map((m) => m.id);
+  if (!ids.length) return null;
+  const msg = await (await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${ids[0]}?format=full`, { headers: auth })).json();
+  const hdr = (n) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
+  let text = emailText(msg.payload).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  if (text.length > 3500) { const i = Math.max(0, text.indexOf(amt) - 2500); text = text.slice(i, i + 3500); }
+  const out = await env.AI.run(AI_MODEL, {
+    messages: [
+      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in 2 to 6 plain words (e.g. "oat latte and croissant", "ride to JFK", "running shoes", "groceries"). No price, no store name, no punctuation at the end. If the email is not a receipt or order for this purchase, reply NONE.' },
+      { role: 'user', content: `Purchase: $${amt} at ${t.store || t.raw} on ${t.date}\nEmail from: ${hdr('from')}\nSubject: ${hdr('subject')}\n\n${text || msg.snippet || ''}` },
+    ],
+    max_tokens: 24,
+  });
+  const ans = String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0].replace(/^["'\s]+|["'.\s]+$/g, '').slice(0, 60);
+  return !ans || /^none\b/i.test(ans) ? null : ans;
+}
+
+// Unchecked purchases with no item. Recent ones get one retry per day, since receipts can arrive late.
+const GMAIL_TODO = "FROM transactions WHERE item='' AND status!='ignored' AND source='simplefin' AND (gmail_checked IS NULL OR (gmail_checked < date('now') AND date >= date('now','-5 days')))";
+
+async function gmailMatch(env) {
+  if (!gid(env) || !(await getSetting(env, 'gmail_refresh'))) return { error: 'Gmail is not connected' };
+  const token = await gmailToken(env);
+  const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount ${GMAIL_TODO} ORDER BY date DESC LIMIT ${GMAIL_BATCH}`).all();
+  const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), (e) => ({ t, err: e.message }))));
+  const failed = found.filter((f) => f.err);
+  const stmts = found.filter((f) => !f.err).map(({ t, item }) =>
+    env.DB.prepare("UPDATE transactions SET item=CASE WHEN item='' THEN ? ELSE item END, gmail_checked=date('now') WHERE id=?").bind(item || '', t.id));
+  if (stmts.length) await env.DB.batch(stmts);
+  const left = await env.DB.prepare(`SELECT COUNT(*) n ${GMAIL_TODO}`).first();
+  return { checked: stmts.length, filled: found.filter((f) => f.item).length, remaining: left.n, error: failed.length && !stmts.length ? failed[0].err : undefined };
+}
+
 // ---------- API ----------
 async function api(req, env, url) {
   const path = url.pathname.replace(/^\/api/, '');
@@ -148,7 +235,35 @@ async function api(req, env, url) {
     const cookie = `s=${exp}.${await hmac(env.SESSION_SECRET, exp)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}`;
     return new Response('{"ok":true}', { headers: { 'content-type': 'application/json', 'set-cookie': cookie } });
   }
+  if (path === '/gmail/callback') {
+    // Google redirects here without our cookie (SameSite=Strict), so the signed `state` proves it was us
+    const [exp, sig] = String(url.searchParams.get('state') || '').split('.');
+    const done = (r) => Response.redirect(`${url.origin}/?gmail=${r}`, 302);
+    if (!exp || Number(exp) < Date.now() || !safeEqual(sig || '', await hmac(env.SESSION_SECRET, 'gmail:' + exp))) return done('expired');
+    const code = url.searchParams.get('code');
+    if (!code) return done('cancelled');
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      body: new URLSearchParams({ code, client_id: gid(env), client_secret: gsecret(env), redirect_uri: redirectUri(url), grant_type: 'authorization_code' }),
+    });
+    const j = await res.json();
+    if (!res.ok || !j.refresh_token) { console.error('gmail token', j); return done('failed'); }
+    const prof = await (await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: { authorization: `Bearer ${j.access_token}` } })).json();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM settings WHERE key='gmail_error'"),
+      ...[['gmail_refresh', j.refresh_token], ['gmail_email', prof.emailAddress || ''], ['gmail_access', JSON.stringify({ t: j.access_token, exp: Date.now() + j.expires_in * 1000 })]]
+        .map(([k, v]) => env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(k, v)),
+    ]);
+    return done('connected');
+  }
   if (!(await sessionOk(req, env))) return bad('Not signed in', 401);
+  if (path === '/gmail/start' && method === 'GET') {
+    if (!gid(env) || !gsecret(env)) return bad('Google client ID and secret are not set on the worker');
+    const exp = String(Date.now() + 15 * 60e3);
+    const q = new URLSearchParams({ client_id: gid(env), redirect_uri: redirectUri(url), response_type: 'code', scope: GMAIL_SCOPE,
+      access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state: `${exp}.${await hmac(env.SESSION_SECRET, 'gmail:' + exp)}` });
+    return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`, 302);
+  }
   if (path === '/logout') return new Response('{}', { headers: { 'set-cookie': 's=; Path=/; Max-Age=0' } });
 
   await ensureSeeded(env);
@@ -163,7 +278,9 @@ async function api(req, env, url) {
       getSetting(env, 'simplefin_url'),
       getSetting(env, 'last_sync'),
     ]);
-    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null });
+    const gm = Object.fromEntries((await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('gmail_refresh','gmail_email','gmail_error')").all()).results.map((r) => [r.key, r.value]));
+    const gmail = { ready: !!(gid(env) && gsecret(env)), connected: !!gm.gmail_refresh, email: gm.gmail_email || '', error: gm.gmail_error || '' };
+    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail });
   }
 
   // --- transactions ---
@@ -249,6 +366,15 @@ async function api(req, env, url) {
   }
   if (path === '/sync' && method === 'POST') return json(await sync(env));
 
+  // --- Gmail ---
+  if (path === '/gmail/match' && method === 'POST') return json(await gmailMatch(env));
+  if (path === '/gmail/disconnect' && method === 'POST') {
+    const t = await getSetting(env, 'gmail_refresh');
+    if (t) await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', body: new URLSearchParams({ token: t }) }).catch(() => {});
+    await env.DB.prepare("DELETE FROM settings WHERE key LIKE 'gmail_%'").run();
+    return json({ ok: true });
+  }
+
   return bad('Not found', 404);
 }
 
@@ -264,5 +390,7 @@ export default {
   async scheduled(_evt, env) {
     await ensureSeeded(env);
     if (await getSetting(env, 'simplefin_url')) await sync(env);
+    // one batch a day here; the app works through the rest when it syncs
+    if (await getSetting(env, 'gmail_refresh')) await gmailMatch(env).catch((e) => console.error('gmail', e));
   },
 };
