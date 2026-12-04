@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   gmail_checked TEXT,           -- date Gmail was last searched for this purchase's receipt
   ai_label TEXT,                -- AI category guess: category id, 'skip', or '' when unsure
   ai_key TEXT,                  -- what that guess was made from; a new guess is asked for when it changes
+  trip_id INTEGER,              -- trip this purchase was part of (on top of its category)
+  trip_set INTEGER NOT NULL DEFAULT 0, -- 1 = trip chosen by hand, so the dates don't change it
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS tx_date ON transactions(date);
@@ -42,5 +44,12 @@ CREATE TABLE IF NOT EXISTS returns (
   paid_manual INTEGER NOT NULL DEFAULT 0,
   gmail_id TEXT,                  -- email with the return QR code / label
   gmail_checked TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS trips (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  start_date TEXT NOT NULL,       -- YYYY-MM-DD
+  end_date TEXT NOT NULL,         -- YYYY-MM-DD, inclusive
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

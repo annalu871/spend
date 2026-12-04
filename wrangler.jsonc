@@ -5,5 +5,6 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "d1_databases": [{ "binding": "DB", "database_name": "spend", "database_id": "ada13bcc-bfe6-42f1-b8cb-2c220d722009" }],
   "ai": { "binding": "AI" },
-  "triggers": { "crons": ["17 13 * * *"] }
+  "triggers": { "crons": ["17 13 * * *"] },
+  "observability": { "enabled": true }
 }

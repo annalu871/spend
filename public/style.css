@@ -257,3 +257,17 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .more-toggle { display: block; margin: 14px 0 0; padding: 4px 0; font-size: 13px; color: var(--muted); text-align: left; }
 .more-toggle:hover { color: var(--ink); }
 .more[hidden] { display: none; }
+
+/* trips */
+.tripcg { margin-top: 10px; }
+.bulktrip { margin-top: 10px; }
+.trips { display: grid; gap: 8px; }
+.tripcard { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: var(--card, #fff);
+  border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.tripcard .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tripcard .store { font-weight: 600; }
+.tripcard .sub { font-size: 13px; color: var(--muted); }
+.tripcard .amount { font-weight: 600; }
+.newtrip { margin-top: 12px; width: 100%; }
+.linkbtn.back { margin: 4px 0 2px; color: var(--muted); }
+span.chip { cursor: default; }

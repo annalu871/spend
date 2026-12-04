@@ -16,6 +16,7 @@ const applyTabNames = (names = {}) => TABS.forEach((t) => {
   t.label = n.label || TAB_DEFAULTS[t.id].label;
   t.hint = n.hint ?? TAB_DEFAULTS[t.id].hint;
 });
+const TRIP_IC = svg('<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>');
 const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -204,6 +205,7 @@ function openBulkSheet(ids) {
       <div class="grab"></div>
       <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
       ${catPicker(f.category_id)}
+      ${(S.data.trips || []).length ? `<div class="bulktrip">${tripPicker((S.data.trips || []).slice(0, 8), -1).replace('class="on"', 'class=""').replace('>none<', '>no trip<')}</div>` : ''}
     </div></div>`;
   };
   const close = () => { root.innerHTML = ''; root.onclick = null; };
@@ -215,6 +217,14 @@ function openBulkSheet(ids) {
     if (b.dataset.act === 'close') return close();
     try {
       let c = null;
+      if (b.dataset.trip) {
+        const tid = Number(b.dataset.trip) || null;
+        root.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+        await api('/tx/bulk', { body: { ids, trip_id: tid } });
+        close(); S.sel = null;
+        toast(tid ? `Added ${ids.length} to ${tripById(tid).name}` : `Took ${ids.length} off trips`); await load();
+        return;
+      }
       if (b.dataset.newcat) c = await newCategory(b.dataset.newcat);
       else if (b.dataset.cat) c = catById(Number(b.dataset.cat));
       if (c) { // one tap applies it
@@ -228,17 +238,109 @@ function openBulkSheet(ids) {
   };
 }
 
+// ---------- trips ----------
+const tripById = (id) => (S.data.trips || []).find((x) => x.id === id);
+const tripTx = (id) => S.data.transactions.filter((t) => t.trip_id === id);
+const fmtDay = (d, year) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}${year ? `, ${d.slice(0, 4)}` : ''}`;
+const tripDates = (tr) => tr.start_date === tr.end_date ? fmtDay(tr.start_date, true)
+  : `${fmtDay(tr.start_date, tr.start_date.slice(0, 4) !== tr.end_date.slice(0, 4))} – ${fmtDay(tr.end_date, true)}`;
+const addDays = (d, n) => new Date(Date.parse(d + 'T12:00:00') + n * 864e5).toISOString().slice(0, 10);
+// trips worth offering for a purchase on this date: ones around it, plus the one it's on
+const tripsNear = (date, cur) => (S.data.trips || []).filter((tr) => tr.id === cur || (date >= addDays(tr.start_date, -45) && date <= addDays(tr.end_date, 14)));
+function tripPicker(list, selected) {
+  return `<div class="cg tripcg"><div class="cg-h">trip</div><div class="seg">
+    <button type="button" data-trip="0" class="${selected ? '' : 'on'}">none</button>
+    ${list.map((tr) => `<button type="button" data-trip="${tr.id}" class="${selected === tr.id ? 'on' : ''}">${esc(tr.name)}</button>`).join('')}</div></div>`;
+}
+function viewTrips() {
+  const trips = S.data.trips || [];
+  const tr = S.trip && tripById(S.trip);
+  if (!tr) {
+    const cards = trips.map((x) => {
+      const rows = tripTx(x.id);
+      const total = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
+      const pend = rows.filter((t) => t.status === 'pending').length;
+      return `<button class="tripcard" data-act="trip" data-id="${x.id}">
+        <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${tripDates(x)} · ${rows.length} purchase${rows.length === 1 ? '' : 's'}${pend ? ` · ${pend} to review` : ''}</span></span>
+        <span class="amount num">${show(total)}</span></button>`;
+    }).join('');
+    const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
+    return `<div class="top"><h1>trips</h1><div class="row-flex">${roundToggle()}</div></div>
+      ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div></div>` : ''}
+      <div class="trips">${cards}</div>
+      <button class="btn ghost newtrip" data-act="newtrip">+ New trip</button>
+      ${trips.length ? '' : '<div class="empty">Add a trip with its dates. Meals, rides and other day-to-day spending in those dates is added to it on its own, and you can add or take off anything else.</div>'}`;
+  }
+  const rows = tripTx(tr.id);
+  const confirmed = rows.filter((t) => t.status === 'confirmed');
+  const total = confirmed.reduce((a, t) => a + t.amount, 0);
+  const pendingAmt = rows.filter((t) => t.status === 'pending').reduce((a, t) => a + t.amount, 0);
+  const days = Math.round((Date.parse(tr.end_date) - Date.parse(tr.start_date)) / 864e5) + 1;
+  const byCat = new Map();
+  for (const t of confirmed) byCat.set(t.category_id, (byCat.get(t.category_id) || 0) + t.amount);
+  const cats = [...byCat].sort((a, b) => b[1] - a[1]);
+  const list = [...rows].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  return `<button class="linkbtn back" data-act="trip" data-id="">‹ all trips</button>
+    <div class="top"><h1>${esc(tr.name)}</h1><div class="row-flex">${selectBtn()}<button class="linkbtn" data-act="edittrip" data-id="${tr.id}">edit</button></div></div>
+    <div class="summary">
+      <div class="total num">${show(total)}<small>${tripDates(tr)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
+      <div class="worth">per day<b class="num">${show(Math.round(total / days))}</b></div>
+    </div>
+    ${cats.length ? `<div class="chips">${cats.map(([id, amt]) => `<span class="chip">${esc(catById(id)?.name || 'other')}<span class="amt num">${show(amt)}</span></span>`).join('')}</div>` : ''}
+    ${list.length ? `<div class="list">${list.map((t) => rowHtml(t, true)).join('')}</div>`
+      : '<div class="empty">Nothing on this trip yet. Purchases in its dates show up here; to add a flight or hotel booked earlier, open it and pick this trip.</div>'}`;
+}
+function openTripSheet(tr) {
+  const root = $('#sheet-root');
+  root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="grab"></div>
+    <h2>${tr ? 'Edit trip' : 'New trip'}</h2>
+    <input class="input" id="t-name" value="${esc(tr?.name || '')}" placeholder="where? (Lisbon, Tahoe…)" aria-label="trip name">
+    <div class="grid2">
+      <div><label class="f">start</label><input class="input" id="t-start" type="date" value="${esc(tr?.start_date || today())}"></div>
+      <div><label class="f">end</label><input class="input" id="t-end" type="date" value="${esc(tr?.end_date || '')}"></div>
+    </div>
+    <div class="actions">
+      <button class="btn" data-act="save">${tr ? 'Save' : 'Add trip'}</button>
+      ${tr ? '<button class="btn danger" data-act="delete">Delete</button>' : ''}
+    </div>
+  </div></div>`;
+  setTimeout(() => $('#t-name')?.focus(), 50);
+  const close = () => { root.innerHTML = ''; root.onclick = null; };
+  root.onclick = async (e) => {
+    const b = e.target.closest('button, .scrim');
+    if (!b) return;
+    if (b.classList.contains('scrim') && e.target !== b) return;
+    if (b.dataset.act === 'close') return close();
+    try {
+      if (b.dataset.act === 'save') {
+        const body = { name: $('#t-name').value.trim(), start_date: $('#t-start').value, end_date: $('#t-end').value || $('#t-start').value };
+        if (!body.name) return toast('Give it a name');
+        if (!body.start_date) return toast('Add a start date');
+        if (tr) await api('/trips/' + tr.id, { method: 'PATCH', body });
+        else { const r = await api('/trips', { body }); S.trip = r.id; }
+        toast(tr ? 'Saved' : 'Trip added');
+      } else if (b.dataset.act === 'delete') {
+        if (!confirm(`Delete "${tr.name}"? Its purchases stay, they just won't be on a trip.`)) return;
+        await api('/trips/' + tr.id, { method: 'DELETE' }); S.trip = null; toast('Deleted');
+      } else return;
+      close(); await load();
+    } catch (err) { toast(err.message); }
+  };
+}
+
 // ---------- views ----------
 function render() {
   if (!S.data) return;
   const pending = S.data.transactions.filter((t) => t.status === 'pending');
-  const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : S.view === 'returns' ? viewReturns() : viewTab(S.view);
+  const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : S.view === 'returns' ? viewReturns() : S.view === 'trips' ? viewTrips() : viewTab(S.view);
   const openReturns = (S.data.returns || []).filter((r) => !r.dropped_off && !retPaid(r)).length;
   $('#app').innerHTML = `
     <div class="wrap">${body}</div>
-    ${S.view === 'settings' || S.view === 'returns' ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
+    ${S.view === 'settings' || S.view === 'returns' || (S.view === 'trips' && !(S.trip && tripById(S.trip))) ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
     <nav class="tabs"><div class="in">
       ${TABS.map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
+      <button data-act="view" data-v="trips" class="${S.view === 'trips' ? 'on' : ''}"><span class="ic">${TRIP_IC}</span>trips</button>
       <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="badge">${pending.length}</span>` : ''}</button>
       <button data-act="view" data-v="returns" class="${S.view === 'returns' ? 'on' : ''}"><span class="ic">↩︎</span>returns${openReturns ? `<span class="badge">${openReturns}</span>` : ''}</button>
       <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
@@ -438,7 +540,8 @@ function rowHtml(t, showTab) {
   else if (pending) tag = '<span class="tag">needs a category</span>';
   // item is the headline; the store moves to the line underneath (store alone if no item yet)
   const title = t.item || t.store || t.raw || '—';
-  const sub = [t.item ? t.store || t.raw : '', t.note].filter(Boolean).join(' · ');
+  const trip = t.trip_id && S.view !== 'trips' ? tripById(t.trip_id) : null;
+  const sub = [t.item ? t.store || t.raw : '', trip ? `✈ ${trip.name}` : '', t.note].filter(Boolean).join(' · ');
   const picked = S.sel?.has(t.id);
   const right = S.sel
     ? `<span class="pick ${picked ? 'on' : ''}" aria-hidden="true">${picked ? '✓' : ''}</span>`
@@ -505,6 +608,10 @@ function openSheet(t) {
   const f = isNew
     ? { date: today(), store: '', item: '', amount: '', tab: TABS.some((x) => x.id === S.view) ? S.view : 'spaces', category_id: typeof S.cat === 'number' ? S.cat : null, rating: null, note: '', account_id: null }
     : { ...t, amount: (t.amount / 100).toFixed(2), tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
+  if (isNew && S.view === 'trips' && S.trip && tripById(S.trip)) { // logging from a trip: on that trip, dated inside it
+    const tr = tripById(S.trip); f.trip_id = tr.id; f.tripSet = true;
+    if (f.date < tr.start_date || f.date > tr.end_date) f.date = tr.end_date < today() ? tr.start_date : f.date < tr.start_date ? tr.start_date : f.date;
+  }
 
   const root = $('#sheet-root');
   const draw = () => {
@@ -515,6 +622,7 @@ function openSheet(t) {
       <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
       <input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?" aria-label="item">
       ${catPicker(f.category_id)}
+      ${(() => { const near = tripsNear(f.date, f.trip_id); return near.length ? tripPicker(near, f.trip_id) : ''; })()}
       <label class="f">worth it?</label>
       <div class="seg rating" id="f-rate">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${v}<small>${l}</small></button>`).join('')}</div>
       <button type="button" class="more-toggle" data-more="1">${f.more ? 'Hide details' : `More details · ${f.store ? esc(f.store) + ' · ' : ''}${esc(f.date)}`}</button>
@@ -550,6 +658,7 @@ function openSheet(t) {
     grab();
     if (b.dataset.more) { f.more = !f.more; return draw(); }
     if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); f.tab = catById(f.category_id)?.tab || f.tab; return draw(); }
+    if (b.dataset.trip) { const id = Number(b.dataset.trip) || null; f.trip_id = id; f.tripSet = true; return draw(); }
     if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
     if (b.dataset.newcat) {
       const c = await newCategory(b.dataset.newcat).catch((err) => { toast(err.message); return null; });
@@ -561,6 +670,7 @@ function openSheet(t) {
         if (!amount && amount !== 0 || Number.isNaN(amount)) return toast('Add an amount');
         if (!f.date) return toast('Add a date');
         const payload = { account_id: f.account_id, date: f.date, store: f.store, item: f.item, amount, tab: f.tab, category_id: f.category_id, rating: f.rating, note: f.note };
+        if (f.tripSet) payload.trip_id = f.trip_id || null; // only when picked, so dates keep doing it otherwise
         if (isNew) await api('/tx', { body: payload });
         else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
         toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');
@@ -669,7 +779,10 @@ document.addEventListener('click', async (e) => {
     }
     if (a === 'min20') { S.min20 = !S.min20; localStorage.min20 = S.min20 ? '1' : ''; render(); return; }
     if (a === 'sort') { S.sort = el.dataset.s; localStorage.sort = S.sort; render(); return; }
-    if (a === 'view') { S.view = el.dataset.v; S.cat = null; S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
+    if (a === 'trip') { S.trip = el.dataset.id ? Number(el.dataset.id) : null; S.sel = null; render(); window.scrollTo(0, 0); return; }
+    if (a === 'newtrip') { openTripSheet(null); return; }
+    if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
+    if (a === 'view') { if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; S.cat = null; S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; render(); }
     else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
     else if (a === 'step') step(Number(el.dataset.d));

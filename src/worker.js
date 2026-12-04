@@ -351,11 +351,34 @@ async function gmailRecheck(env, token) {
   return { rechecked: stmts.length, cleared: done.filter((d) => d && !d.ok).length, more: results.length === GMAIL_BATCH };
 }
 
+const isAmazonBuy = (t) => /amazon|amzn/i.test(`${t.store} ${t.raw}`) && !/prime|kindle|audible|music|aws|web services/i.test(`${t.store} ${t.raw}`);
+// Amazon names written by an older, vaguer prompt ("Dog Food", "Sports Bra") are named again once
+// from their receipt with the specific prompt. A name is only replaced when the receipt is found.
+async function gmailRename(env, token) {
+  if (!(await getSetting(env, 'gmail_rename_v1'))) {
+    const { results } = await env.DB.prepare("SELECT id, store, raw, item FROM transactions WHERE item!='' AND source='simplefin' AND amount > 0").all();
+    const vague = (i) => /^[A-Z0-9][^ ]*( [A-Z0-9&'(-][^ ]*)*$/.test(i) || i.trim().split(/\s+/).length <= 2;
+    const ids = results.filter((t) => isAmazonBuy(t) && vague(t.item)).map((t) => t.id);
+    const st = ids.map((id) => env.DB.prepare("UPDATE transactions SET gmail_checked='rename' WHERE id=?").bind(id));
+    for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+    await setSetting(env, 'gmail_rename_v1', '1');
+  }
+  const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='rename' LIMIT ${GMAIL_BATCH}`).all();
+  const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), () => null)));
+  const stmts = found.filter(Boolean).map(({ t, item }) => env.DB.prepare(
+    `UPDATE transactions SET ${item ? 'item=?, ' : ''}gmail_checked=date('now') WHERE id=?`).bind(...(item ? [item, t.id] : [t.id])));
+  if (stmts.length) await env.DB.batch(stmts);
+  const left = await env.DB.prepare("SELECT COUNT(*) n FROM transactions WHERE gmail_checked='rename'").first();
+  return { checked: stmts.length, filled: found.filter((f) => f?.item).length, remaining: left.n };
+}
+
 async function gmailMatch(env) {
   if (!gid(env) || !(await getSetting(env, 'gmail_refresh'))) return { error: 'Gmail is not connected' };
   const token = await gmailToken(env);
   const re = await gmailRecheck(env, token);
   if (re.more) return { checked: re.rechecked, filled: 0, remaining: 1, ...re };
+  const rn = await gmailRename(env, token);
+  if (rn.checked) return rn;
   const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount ${GMAIL_TODO} ORDER BY date DESC LIMIT ${GMAIL_BATCH}`).all();
   const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), (e) => ({ t, err: e.message }))));
   const failed = found.filter((f) => f.err);
@@ -392,6 +415,28 @@ async function amazonParse(env, text) {
 // ---------- returns ----------
 // A refund is a bank credit (negative amount) from the same merchant, on or after the purchase,
 // for no more than was paid. Exact amounts win; otherwise the largest one that fits (partial refund).
+
+// ---------- trips ----------
+// A trip has a start and end date. Purchases in that range are put on it automatically when they are
+// day-to-day spending (moments), travel (a category named like trip/travel) or not sorted yet, so rent
+// or an Amazon order for home during a trip stays off it. Anything you put on or take off a trip
+// yourself (trip_set=1) is left as you set it.
+async function assignTrips(env) {
+  await env.DB.prepare(
+    `UPDATE transactions SET trip_id = (
+       SELECT tr.id FROM trips tr WHERE transactions.date BETWEEN tr.start_date AND tr.end_date
+         AND (transactions.category_id IS NULL OR transactions.category_id IN
+           (SELECT id FROM categories WHERE tab='moments' OR name LIKE '%trip%' OR name LIKE '%travel%'))
+       ORDER BY tr.start_date DESC, tr.id DESC LIMIT 1)
+     WHERE trip_set = 0 AND status != 'ignored' AND amount > 0
+       AND trip_id IS NOT (
+       SELECT tr.id FROM trips tr WHERE transactions.date BETWEEN tr.start_date AND tr.end_date
+         AND (transactions.category_id IS NULL OR transactions.category_id IN
+           (SELECT id FROM categories WHERE tab='moments' OR name LIKE '%trip%' OR name LIKE '%travel%'))
+       ORDER BY tr.start_date DESC, tr.id DESC LIMIT 1)`).run();
+}
+const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
+
 async function matchRefunds(env) {
   const { results: open } = await env.DB.prepare(
     'SELECT r.id rid, t.date, t.store, t.raw, t.amount FROM returns r JOIN transactions t ON t.id=r.tx_id WHERE r.refund_tx_id IS NULL AND r.paid_manual=0 ORDER BY t.date'
@@ -556,10 +601,11 @@ async function api(req, env, url) {
   let m;
 
   if (path === '/state' && method === 'GET') {
+    await assignTrips(env);
     const [cats, accts, txs, conn, last] = await Promise.all([
       env.DB.prepare('SELECT * FROM categories ORDER BY tab, sort, id').all(),
       env.DB.prepare('SELECT * FROM accounts ORDER BY org, name').all(),
-      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
+      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source,trip_id,trip_set FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
       getSetting(env, 'simplefin_url'),
       getSetting(env, 'last_sync'),
     ]);
@@ -572,21 +618,24 @@ async function api(req, env, url) {
       't.date, t.store, t.item, t.raw, t.amount, rt.date refund_date, -rt.amount refund_amount ' +
       'FROM returns r JOIN transactions t ON t.id=r.tx_id LEFT JOIN transactions rt ON rt.id=r.refund_tx_id ORDER BY r.due_date IS NULL, r.due_date, r.id'
     ).all()).results;
-    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, guessNotes: await guessNotes(env) });
+    const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date FROM trips ORDER BY start_date DESC, id DESC').all()).results;
+    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, trips, guessNotes: await guessNotes(env) });
   }
 
   // --- transactions ---
   if (path === '/tx' && method === 'POST') {
     const t = body;
     const r = await env.DB.prepare(
-      "INSERT INTO transactions(account_id,date,store,item,amount,tab,category_id,rating,note,status,source) VALUES(?,?,?,?,?,?,?,?,?,'confirmed','manual') RETURNING id"
-    ).bind(t.account_id || null, t.date, t.store || '', t.item || '', Math.round(t.amount), t.tab, t.category_id || null, t.rating ?? null, t.note || '').first();
+      "INSERT INTO transactions(account_id,date,store,item,amount,tab,category_id,rating,note,status,source,trip_id,trip_set) VALUES(?,?,?,?,?,?,?,?,?,'confirmed','manual',?,?) RETURNING id"
+    ).bind(t.account_id || null, t.date, t.store || '', t.item || '', Math.round(t.amount), t.tab, t.category_id || null, t.rating ?? null, t.note || '',
+      'trip_id' in t ? t.trip_id || null : null, 'trip_id' in t ? 1 : 0).first();
     return json({ id: r.id });
   }
   if ((m = path.match(/^\/tx\/(\d+)$/)) && method === 'PATCH') {
     const id = Number(m[1]);
-    const allowed = ['account_id', 'date', 'store', 'item', 'amount', 'tab', 'category_id', 'rating', 'note', 'status'];
+    const allowed = ['account_id', 'date', 'store', 'item', 'amount', 'tab', 'category_id', 'rating', 'note', 'status', 'trip_id'];
     const keys = allowed.filter((k) => k in body);
+    if ('trip_id' in body) { body.trip_id = body.trip_id ? Number(body.trip_id) : null; body.trip_set = 1; keys.push('trip_set'); }
     if (!keys.length) return bad('Nothing to change');
     if (body.status && !['pending', 'confirmed', 'ignored'].includes(body.status)) return bad('Bad status');
     await env.DB.prepare(`UPDATE transactions SET ${keys.map((k) => `${k}=?`).join(',')}, skip_suggested=0 WHERE id=?`)
@@ -604,7 +653,12 @@ async function api(req, env, url) {
     if (!ids.length) return bad('Nothing selected');
     let stmt;
     if (body.status === 'ignored') stmt = "UPDATE transactions SET status='ignored', skip_suggested=0 WHERE id=?";
-    else {
+    else if ('trip_id' in body) {
+      const tid = body.trip_id ? Number(body.trip_id) : null;
+      const st = ids.map((id) => env.DB.prepare('UPDATE transactions SET trip_id=?, trip_set=1 WHERE id=?').bind(tid, id));
+      for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+      return json({ ok: true, updated: ids.length });
+    } else {
       if (!TABS.includes(body.tab) || !body.category_id) return bad('Pick a tab and category');
       stmt = "UPDATE transactions SET tab=?, category_id=?, skip_suggested=0, status=CASE WHEN status='pending' THEN 'confirmed' ELSE status END WHERE id=?";
     }
@@ -675,6 +729,31 @@ async function api(req, env, url) {
   }
 
   // --- categories ---
+  if (path === '/trips' && method === 'POST') {
+    const name = String(body.name || '').trim().slice(0, 80);
+    if (!name || !isDate(body.start_date) || !isDate(body.end_date)) return bad('Need a name and both dates');
+    const [a, b] = [body.start_date, body.end_date].sort();
+    const r = await env.DB.prepare('INSERT INTO trips(name,start_date,end_date) VALUES(?,?,?) RETURNING id').bind(name, a, b).first();
+    await assignTrips(env);
+    return json({ id: r.id });
+  }
+  if ((m = path.match(/^\/trips\/(\d+)$/)) && method === 'PATCH') {
+    const name = String(body.name || '').trim().slice(0, 80);
+    if (!name || !isDate(body.start_date) || !isDate(body.end_date)) return bad('Need a name and both dates');
+    const [a, b] = [body.start_date, body.end_date].sort();
+    await env.DB.prepare('UPDATE trips SET name=?, start_date=?, end_date=? WHERE id=?').bind(name, a, b, Number(m[1])).run();
+    await assignTrips(env);
+    return json({ ok: true });
+  }
+  if ((m = path.match(/^\/trips\/(\d+)$/)) && method === 'DELETE') {
+    const id = Number(m[1]);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE transactions SET trip_id=NULL, trip_set=0 WHERE trip_id=?').bind(id),
+      env.DB.prepare('DELETE FROM trips WHERE id=?').bind(id),
+    ]);
+    await assignTrips(env);
+    return json({ ok: true });
+  }
   if (path === '/categories' && method === 'POST') {
     if (!TABS.includes(body.tab) || !String(body.name || '').trim()) return bad('Need a tab and a name');
     const r = await env.DB.prepare('INSERT INTO categories(tab,name,sort) VALUES(?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM categories WHERE tab=?)) RETURNING *')
