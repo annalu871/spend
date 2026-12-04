@@ -30,3 +30,15 @@ CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY, name TEXT, org TEXT, balance INTEGER, balance_date TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS returns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tx_id INTEGER NOT NULL UNIQUE,  -- the purchase being returned
+  due_date TEXT,                  -- YYYY-MM-DD, last day to send it back
+  method TEXT NOT NULL DEFAULT '',-- FedEx, Whole Foods, UPS...
+  dropped_off INTEGER NOT NULL DEFAULT 0,
+  refund_tx_id INTEGER,           -- bank credit that paid it back (found automatically)
+  paid_manual INTEGER NOT NULL DEFAULT 0,
+  gmail_id TEXT,                  -- email with the return QR code / label
+  gmail_checked TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
