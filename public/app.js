@@ -181,6 +181,12 @@ function grouped(list, showTab = false) {
   }).join('');
 }
 
+// "Chase Sapphire Preferred (8720)", "Bank of America checking (5020)"
+function acctLabel(a) {
+  const bank = (a.org || '').split(/\s+/)[0];
+  return bank && !a.name.toLowerCase().startsWith(bank.toLowerCase()) ? `${a.org} ${a.name}` : a.name;
+}
+
 function rowHtml(t, showTab) {
   const c = catById(t.category_id);
   const pending = t.status === 'pending';
@@ -248,7 +254,7 @@ function openSheet(t) {
   const isNew = !t;
   const pending = t?.status === 'pending';
   const f = isNew
-    ? { date: today(), store: '', item: '', amount: '', tab: TABS.some((x) => x.id === S.view) ? S.view : 'spaces', category_id: typeof S.cat === 'number' ? S.cat : null, rating: null, note: '' }
+    ? { date: today(), store: '', item: '', amount: '', tab: TABS.some((x) => x.id === S.view) ? S.view : 'spaces', category_id: typeof S.cat === 'number' ? S.cat : null, rating: null, note: '', account_id: null }
     : { ...t, amount: (t.amount / 100).toFixed(2), tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
 
   const root = $('#sheet-root');
@@ -263,6 +269,8 @@ function openSheet(t) {
         <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
         <div><label class="f">date</label><input class="input" id="f-date" type="date" value="${esc(f.date)}"></div>
       </div>
+      <label class="f">account</label>
+      <select class="input" id="f-acct"><option value="">—</option>${S.data.accounts.map((a) => `<option value="${esc(a.id)}" ${f.account_id === a.id ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select>
       <label class="f">tab</label>
       <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${x.label}</button>`).join('')}</div>
       <label class="f">category</label>
@@ -281,7 +289,7 @@ function openSheet(t) {
   const grab = () => {
     f.amount = $('#f-amount').value.replace(/[^0-9.]/g, '');
     f.store = $('#f-store').value.trim(); f.item = $('#f-item').value.trim();
-    f.date = $('#f-date').value; f.note = $('#f-note').value.trim();
+    f.date = $('#f-date').value; f.note = $('#f-note').value.trim(); f.account_id = $('#f-acct').value || null;
   };
   draw();
   if (isNew) setTimeout(() => $('#f-amount')?.focus(), 50);
@@ -306,7 +314,7 @@ function openSheet(t) {
         const amount = Math.round(parseFloat(f.amount) * 100);
         if (!amount && amount !== 0 || Number.isNaN(amount)) return toast('Add an amount');
         if (!f.date) return toast('Add a date');
-        const payload = { date: f.date, store: f.store, item: f.item, amount, tab: f.tab, category_id: f.category_id, rating: f.rating, note: f.note };
+        const payload = { account_id: f.account_id, date: f.date, store: f.store, item: f.item, amount, tab: f.tab, category_id: f.category_id, rating: f.rating, note: f.note };
         if (isNew) await api('/tx', { body: payload });
         else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
         toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');

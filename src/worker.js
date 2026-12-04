@@ -274,7 +274,7 @@ async function api(req, env, url) {
     const [cats, accts, txs, conn, last] = await Promise.all([
       env.DB.prepare('SELECT * FROM categories ORDER BY tab, sort, id').all(),
       env.DB.prepare('SELECT * FROM accounts ORDER BY org, name').all(),
-      env.DB.prepare("SELECT id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
+      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
       getSetting(env, 'simplefin_url'),
       getSetting(env, 'last_sync'),
     ]);
@@ -287,13 +287,13 @@ async function api(req, env, url) {
   if (path === '/tx' && method === 'POST') {
     const t = body;
     const r = await env.DB.prepare(
-      "INSERT INTO transactions(date,store,item,amount,tab,category_id,rating,note,status,source) VALUES(?,?,?,?,?,?,?,?,'confirmed','manual') RETURNING id"
-    ).bind(t.date, t.store || '', t.item || '', Math.round(t.amount), t.tab, t.category_id || null, t.rating ?? null, t.note || '').first();
+      "INSERT INTO transactions(account_id,date,store,item,amount,tab,category_id,rating,note,status,source) VALUES(?,?,?,?,?,?,?,?,?,'confirmed','manual') RETURNING id"
+    ).bind(t.account_id || null, t.date, t.store || '', t.item || '', Math.round(t.amount), t.tab, t.category_id || null, t.rating ?? null, t.note || '').first();
     return json({ id: r.id });
   }
   if ((m = path.match(/^\/tx\/(\d+)$/)) && method === 'PATCH') {
     const id = Number(m[1]);
-    const allowed = ['date', 'store', 'item', 'amount', 'tab', 'category_id', 'rating', 'note', 'status'];
+    const allowed = ['account_id', 'date', 'store', 'item', 'amount', 'tab', 'category_id', 'rating', 'note', 'status'];
     const keys = allowed.filter((k) => k in body);
     if (!keys.length) return bad('Nothing to change');
     if (body.status && !['pending', 'confirmed', 'ignored'].includes(body.status)) return bad('Bad status');
