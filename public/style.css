@@ -94,6 +94,17 @@ nav.tabs button .ic { font-size: 18px; line-height: 1; height: 20px; display: gr
 nav.tabs button.on { color: var(--ink); font-weight: 600; }
 .badge { position: absolute; top: 2px; right: 10px; background: var(--ink); color: var(--bg); font-size: 10px; border-radius: 999px; padding: 1px 5px; font-weight: 600; }
 
+/* multi-select */
+.linkbtn { font-size: 14px; color: var(--muted); padding: 4px 2px; }
+.linkbtn:hover { color: var(--ink); }
+.pick { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--faint); display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; }
+.pick.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.row.picked, .row.pending.picked { background: #efece4; }
+.selbar { position: fixed; left: 0; right: 0; bottom: calc(62px + env(safe-area-inset-bottom)); z-index: 6; padding: 0 12px; }
+.selbar .in { max-width: 600px; margin: 0 auto; display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 8px 10px 8px 14px; box-shadow: 0 6px 18px rgba(0,0,0,.12); }
+.selbar .count { flex: 1; font-size: 14px; font-weight: 550; }
+
 .fab { position: fixed; right: max(18px, calc(50vw - 292px)); bottom: calc(76px + env(safe-area-inset-bottom)); width: 54px; height: 54px; border-radius: 50%;
   background: var(--ink); color: var(--bg); font-size: 26px; box-shadow: 0 6px 18px rgba(0,0,0,.18); z-index: 6; }
 

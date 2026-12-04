@@ -49,7 +49,7 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view || 'spaces', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null };
+const S = { data: null, view: localStorage.view || 'spaces', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', sel: null, mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null };
 const cats = () => S.data.categories;
 const catById = (id) => cats().find((c) => c.id === id);
 const catsFor = (tab) => cats().filter((c) => c.tab === tab);
@@ -105,6 +105,60 @@ async function runGmail(loud) {
   if (filled || loud) { await load(); if (S.view === 'settings') fillImportCats(); }
 }
 
+// ---------- multi-select ----------
+const selectBtn = () => `<button class="linkbtn" data-act="select">${S.sel ? 'done' : 'select'}</button>`;
+const visibleIds = () => [...document.querySelectorAll('#app .row[data-id]')].map((r) => Number(r.dataset.id));
+function selectBar() {
+  const n = S.sel.size;
+  return `<div class="selbar"><div class="in">
+    <button class="linkbtn" data-act="selall">all</button>
+    <span class="count">${n} selected</span>
+    ${S.view === 'inbox' ? `<button class="btn small ghost" data-act="bulkskip" ${n ? '' : 'disabled'}>Not spending</button>` : ''}
+    <button class="btn small" data-act="bulktag" ${n ? '' : 'disabled'}>Tag…</button>
+  </div></div>`;
+}
+function openBulkSheet(ids) {
+  const first = S.data.transactions.find((t) => t.id === ids[0]);
+  const f = { tab: first?.tab || (TABS.some((x) => x.id === S.view) ? S.view : 'spaces'), category_id: null };
+  const root = $('#sheet-root');
+  const draw = () => {
+    root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
+      <div class="grab"></div>
+      <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
+      <label class="f">tab</label>
+      <div class="seg" id="f-tab">${TABS.map((x) => `<button type="button" data-tab="${x.id}" class="${f.tab === x.id ? 'on' : ''}">${x.label}</button>`).join('')}</div>
+      <label class="f">category</label>
+      <div class="seg" id="f-cat">${catsFor(f.tab).map((c) => `<button type="button" data-cat="${c.id}" class="${f.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}
+        <button type="button" data-newcat="1" style="border-style:dashed;color:var(--muted)">+ new</button></div>
+      <div class="actions"><button class="btn" data-act="apply" ${f.category_id ? '' : 'disabled'}>Apply to ${ids.length}</button></div>
+    </div></div>`;
+  };
+  const close = () => { root.innerHTML = ''; root.onclick = null; };
+  draw();
+  root.onclick = async (e) => {
+    const b = e.target.closest('button, .scrim');
+    if (!b) return;
+    if (b.classList.contains('scrim') && e.target !== b) return;
+    if (b.dataset.act === 'close') return close();
+    if (b.dataset.tab) { if (f.tab !== b.dataset.tab) f.category_id = null; f.tab = b.dataset.tab; return draw(); }
+    if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); return draw(); }
+    try {
+      if (b.dataset.newcat) {
+        const name = prompt(`New ${TABS.find((x) => x.id === f.tab).label} category`);
+        if (!name?.trim()) return;
+        const c = await api('/categories', { body: { tab: f.tab, name } });
+        S.data.categories.push(c); f.category_id = c.id; return draw();
+      }
+      if (b.dataset.act === 'apply') {
+        b.disabled = true;
+        await api('/tx/bulk', { body: { ids, tab: f.tab, category_id: f.category_id } });
+        close(); S.sel = null;
+        toast(`Tagged ${ids.length} · ${catById(f.category_id).name}`); await load();
+      }
+    } catch (err) { toast(err.message); b.disabled = false; }
+  };
+}
+
 // ---------- views ----------
 function render() {
   if (!S.data) return;
@@ -112,12 +166,14 @@ function render() {
   const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : viewTab(S.view);
   $('#app').innerHTML = `
     <div class="wrap">${body}</div>
-    ${S.view === 'settings' ? '' : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
+    ${S.view === 'settings' ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
     <nav class="tabs"><div class="in">
       ${TABS.map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${t.label}</button>`).join('')}
       <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="badge">${pending.length}</span>` : ''}</button>
       <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
     </div></nav>`;
+  const sa = $('[data-act=selall]');
+  if (sa) { const ids = visibleIds(); sa.textContent = ids.length && ids.every((id) => S.sel.has(id)) ? 'none' : 'all'; }
 }
 
 function periodBar() {
@@ -143,7 +199,7 @@ function viewTab(tab) {
   const list = S.cat == null ? all : all.filter((t) => (S.cat === 'none' ? t.category_id == null : t.category_id === S.cat));
 
   return `
-    <div class="top"><h1>${meta.label}</h1>${roundToggle()}</div>
+    <div class="top"><h1>${meta.label}</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
     ${periodBar()}
     <div class="summary">
       <div class="total num">${show(total)}<small>${meta.hint}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
@@ -161,7 +217,7 @@ function viewTab(tab) {
 function viewInbox(pending) {
   const guessed = pending.filter((t) => t.category_id != null || t.skip_suggested).length;
   return `
-    <div class="top"><h1>to review</h1>${roundToggle()}</div>
+    <div class="top"><h1>to review</h1><div class="row-flex">${pending.length ? selectBtn() : ''}${roundToggle()}</div></div>
     <p style="color:var(--muted);margin:-6px 0 16px;font-size:14px">Grey rows came in from your bank. Tap ✓ to accept the guess, or tap the row to change it.</p>
     ${guessed ? `<div class="banner"><span><b>${guessed}</b> have a guess</span><button class="btn small" data-act="confirmall">Accept all guesses</button></div>` : ''}
     ${pending.length ? grouped(pending, true) : '<div class="empty">All caught up.</div>'}`;
@@ -197,10 +253,13 @@ function rowHtml(t, showTab) {
   // item is the headline; the store moves to the line underneath (store alone if no item yet)
   const title = t.item || t.store || t.raw || '—';
   const sub = [t.item ? t.store || t.raw : '', t.note].filter(Boolean).join(' · ');
-  const right = pending
+  const picked = S.sel?.has(t.id);
+  const right = S.sel
+    ? `<span class="pick ${picked ? 'on' : ''}" aria-hidden="true">${picked ? '✓' : ''}</span>`
+    : pending
     ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Confirm">✓</span>`
     : t.rating != null ? `<span class="rate r${t.rating}" title="${RATINGS[t.rating][1]}">${t.rating}</span>` : '<span class="rate none" title="not rated">·</span>';
-  return `<button class="row ${pending ? 'pending' : ''}" data-act="open" data-id="${t.id}">
+  return `<button class="row ${pending ? 'pending' : ''} ${picked ? 'picked' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
     <span class="d num">${shortDate(t.date)}</span>
     <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc(sub)}</div></span>
     <span class="right"><span class="amount num">${show(t.amount)}</span>${right}</span>
@@ -417,12 +476,21 @@ document.addEventListener('click', async (e) => {
   if (!el || el.closest('#sheet-root')) return;
   const a = el.dataset.act;
   try {
-    if (a === 'view') { S.view = el.dataset.v; S.cat = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
+    if (a === 'view') { S.view = el.dataset.v; S.cat = null; S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; render(); }
     else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
     else if (a === 'step') step(Number(el.dataset.d));
     else if (a === 'cat') { const c = el.dataset.c; S.cat = c === '' ? null : c === 'none' ? 'none' : Number(c); render(); }
     else if (a === 'new') openSheet(null);
+    else if (a === 'select') { S.sel = S.sel ? null : new Set(); render(); }
+    else if (a === 'pick') { const id = Number(el.dataset.id); S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); render(); }
+    else if (a === 'selall') { const ids = visibleIds(); const allOn = ids.every((id) => S.sel.has(id)); ids.forEach((id) => (allOn ? S.sel.delete(id) : S.sel.add(id))); render(); }
+    else if (a === 'bulktag') openBulkSheet([...S.sel]);
+    else if (a === 'bulkskip') {
+      const ids = [...S.sel];
+      if (!confirm(`Hide ${ids.length} as not spending?`)) return;
+      await api('/tx/bulk', { body: { ids, status: 'ignored' } }); S.sel = null; toast(`Hid ${ids.length}`); await load();
+    }
     else if (a === 'open') openSheet(S.data.transactions.find((t) => t.id === Number(el.dataset.id)));
     else if (a === 'confirm') {
       e.stopPropagation();

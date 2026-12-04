@@ -306,6 +306,21 @@ async function api(req, env, url) {
     await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(Number(m[1])).run();
     return json({ ok: true });
   }
+  if (path === '/tx/bulk' && method === 'POST') {
+    // tag many at once (tagging a grey row confirms it), or hide many as not spending
+    const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger);
+    if (!ids.length) return bad('Nothing selected');
+    let stmt;
+    if (body.status === 'ignored') stmt = "UPDATE transactions SET status='ignored', skip_suggested=0 WHERE id=?";
+    else {
+      if (!TABS.includes(body.tab) || !body.category_id) return bad('Pick a tab and category');
+      stmt = "UPDATE transactions SET tab=?, category_id=?, skip_suggested=0, status=CASE WHEN status='pending' THEN 'confirmed' ELSE status END WHERE id=?";
+    }
+    const stmts = ids.map((id) => env.DB.prepare(stmt).bind(...(body.status === 'ignored' ? [id] : [body.tab, Number(body.category_id), id])));
+    for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+    await resuggest(env);
+    return json({ ok: true, updated: ids.length });
+  }
   if (path === '/tx/confirm-all' && method === 'POST') {
     // confirm every grey row that has a suggestion
     await env.DB.batch([
