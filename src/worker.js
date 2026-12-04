@@ -805,8 +805,17 @@ async function api(req, env, url) {
   }
   if (path === '/amazon/parse' && method === 'POST') return json(await amazonParse(env, String(body.text || '')));
   if (path === '/tx/confirm-all' && method === 'POST') {
-    // confirm every grey row that has a suggestion
-    await env.DB.batch([
+    // confirm every grey row that has a suggestion, or only the given ids
+    if (Array.isArray(body.ids)) {
+      const ids = body.ids.map(Number).filter(Number.isInteger);
+      const stmts = [];
+      for (let i = 0; i < ids.length; i += 90) {
+        const part = ids.slice(i, i + 90), q = part.map(() => '?').join(',');
+        stmts.push(env.DB.prepare(`UPDATE transactions SET status='confirmed' WHERE status='pending' AND category_id IS NOT NULL AND id IN (${q})`).bind(...part));
+        stmts.push(env.DB.prepare(`UPDATE transactions SET status='ignored', skip_suggested=0 WHERE status='pending' AND skip_suggested=1 AND id IN (${q})`).bind(...part));
+      }
+      if (stmts.length) await env.DB.batch(stmts);
+    } else await env.DB.batch([
       env.DB.prepare("UPDATE transactions SET status='confirmed' WHERE status='pending' AND category_id IS NOT NULL"),
       env.DB.prepare("UPDATE transactions SET status='ignored', skip_suggested=0 WHERE status='pending' AND skip_suggested=1"),
     ]);

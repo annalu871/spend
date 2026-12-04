@@ -39,6 +39,29 @@ const show = (c) => money(roundUp(c), S.round === 'exact');
 const roundToggle = () => `<div class="modes" aria-label="Rounding">${ROUNDS.map(([v, l]) => `<button data-act="round" data-r="${v}" class="${S.round === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const shortDate = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const today = () => new Date().toLocaleDateString('en-CA');
+// Dates are typed, not picked. Shown as 11/3/2026; accepts 11/3, 11/3/26, 11/3/2026, 2026-11-03, nov 3, 3 nov 2026.
+const showDay = (iso) => (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}/${iso.slice(0, 4)}` : '');
+function parseDay(s) {
+  s = String(s || '').trim().toLowerCase().replace(/,/g, ' ');
+  if (!s) return '';
+  if (s === 'today') return today();
+  if (s === 'yesterday') { const d = new Date(); d.setDate(d.getDate() - 1); return d.toLocaleDateString('en-CA'); }
+  let y, m, d, x;
+  if ((x = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/))) [, y, m, d] = x;
+  else if ((x = s.match(/^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2}|\d{4}))?$/))) [, m, d, y] = x;
+  else {
+    const mi = (w) => MONTHS.findIndex((n) => n.toLowerCase().startsWith(w.slice(0, 3)));
+    if ((x = s.match(/^([a-z]{3,})\.?\s+(\d{1,2})(?:\s+(\d{2}|\d{4}))?$/)) && mi(x[1]) >= 0) { m = mi(x[1]) + 1; d = x[2]; y = x[3]; }
+    else if ((x = s.match(/^(\d{1,2})\s+([a-z]{3,})\.?(?:\s+(\d{2}|\d{4}))?$/)) && mi(x[2]) >= 0) { m = mi(x[2]) + 1; d = x[1]; y = x[3]; }
+    else return null;
+  }
+  y = y == null ? new Date().getFullYear() : Number(y) < 100 ? 2000 + Number(y) : Number(y);
+  m = Number(m); d = Number(d);
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+const dayInput = (id, iso, extra = '') => `<input class="input" ${id ? `id="${id}"` : ''} type="text" inputmode="text" autocomplete="off" placeholder="m/d/yyyy" value="${esc(showDay(iso))}" ${extra}>`;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2400);
@@ -57,8 +80,14 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view || 'spaces', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', sel: null, mode: 'month', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: localStorage.min20 === '1' };
+const S = { data: null, view: localStorage.view || 'spaces', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: localStorage.min20 === '1' };
 const cats = () => S.data.categories;
+// the chip picked on each tab is remembered, e.g. food stays selected on moments
+const savedCats = () => { try { return JSON.parse(localStorage.cats || '{}'); } catch { return {}; } };
+function restoreCat() {
+  const c = savedCats()[S.view];
+  S.cat = c === 'none' ? 'none' : typeof c === 'number' && S.data?.categories.some((x) => x.id === c && x.tab === S.view) ? c : null;
+}
 const catById = (id) => cats().find((c) => c.id === id);
 const catsFor = (tab) => cats().filter((c) => c.tab === tab);
 
@@ -85,6 +114,7 @@ function mine(t) {
 }
 async function load() {
   S.data = await api('/state');
+  if (!S.catInit) { S.catInit = true; restoreCat(); }
   for (const t of S.data.transactions) { t.paid = t.amount; t.amount = mine(t); }
   applyTabNames(S.data.tabs);
   render();
@@ -222,7 +252,8 @@ function selectBar() {
     <button class="linkbtn" data-act="selall">all</button>
     <span class="count">${n} selected</span>
     ${S.view === 'inbox' ? `<button class="btn small ghost" data-act="bulkskip" ${n ? '' : 'disabled'}>Not spending</button>` : ''}
-    <button class="btn small ghost" data-act="bulkreturn" ${n ? '' : 'disabled'}>To return</button>
+    ${(() => { const g = S.data.transactions.filter((t) => S.sel.has(t.id) && t.status === 'pending' && (t.category_id != null || t.skip_suggested)).map((t) => t.id);
+      return `<button class="btn small ghost" data-act="confirmall" data-ids="${g.join(',')}" ${g.length ? '' : 'disabled'}>Accept guesses${g.length ? ` (${g.length})` : ''}</button>`; })()}
     <button class="btn small" data-act="bulktag" ${n ? '' : 'disabled'}>Tag…</button>
   </div></div>`;
 }
@@ -339,8 +370,8 @@ function openTripSheet(tr) {
     <h2>${tr ? 'Edit trip' : 'New trip'}</h2>
     <input class="input" id="t-name" value="${esc(tr?.name || '')}" placeholder="where? (Lisbon, Tahoe…)" aria-label="trip name">
     <div class="grid2">
-      <div><label class="f">start</label><input class="input" id="t-start" type="date" value="${esc(tr?.start_date || today())}"></div>
-      <div><label class="f">end</label><input class="input" id="t-end" type="date" value="${esc(tr?.end_date || '')}"></div>
+      <div><label class="f">start</label>${dayInput('t-start', tr?.start_date || today())}</div>
+      <div><label class="f">end</label>${dayInput('t-end', tr?.end_date || '')}</div>
     </div>
     <div class="actions">
       <button class="btn" data-act="save">${tr ? 'Save' : 'Add trip'}</button>
@@ -356,9 +387,12 @@ function openTripSheet(tr) {
     if (b.dataset.act === 'close') return close();
     try {
       if (b.dataset.act === 'save') {
-        const body = { name: $('#t-name').value.trim(), start_date: $('#t-start').value, end_date: $('#t-end').value || $('#t-start').value };
+        const sd = parseDay($('#t-start').value), ed = parseDay($('#t-end').value);
+        if (sd === null || ed === null) return toast('Dates should look like 11/3/2026');
+        const body = { name: $('#t-name').value.trim(), start_date: sd, end_date: ed || sd };
         if (!body.name) return toast('Give it a name');
         if (!body.start_date) return toast('Add a start date');
+        if (body.end_date < body.start_date) return toast('End is before start');
         if (tr) await api('/trips/' + tr.id, { method: 'PATCH', body });
         else { const r = await api('/trips', { body }); S.trip = r.id; }
         toast(tr ? 'Saved' : 'Trip added');
@@ -427,7 +461,14 @@ function viewTab(tab) {
       ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="${tab}">+ category</button>
     </div>
+    ${acceptBanner(shown)}
     ${list.length ? sortBar() + (shown.length ? sortedList(shown) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
+}
+
+// "Accept all guesses" for just the rows on screen (this period, chip and $20+ filter)
+function acceptBanner(rows) {
+  const ids = rows.filter((t) => t.status === 'pending' && (t.category_id != null || t.skip_suggested)).map((t) => t.id);
+  return ids.length ? `<div class="banner"><span><b>${ids.length}</b> to review have a guess</span><button class="btn small" data-act="confirmall" data-ids="${ids.join(',')}">Accept all guesses</button></div>` : '';
 }
 
 const SORTS = [['new', 'newest'], ['cost', 'highest cost'], ['worth', 'most worth it']];
@@ -466,7 +507,7 @@ function viewReturns() {
       </div>
       <div class="ret-fields">
         <label><span>return by ${dueTxt ? `<b class="${urgent ? 'warn' : ''}">${dueTxt}</b>` : ''}</span>
-          <input class="input" type="date" value="${r.due_date || ''}" data-act="retfield" data-f="due_date" data-id="${r.id}"></label>
+          ${dayInput('', r.due_date, `data-act="retfield" data-f="due_date" data-id="${r.id}"`)}</label>
         <label><span>how</span>
           <input class="input" list="ret-methods" value="${esc(r.method)}" placeholder="FedEx, Whole Foods…" data-act="retfield" data-f="method" data-id="${r.id}"></label>
       </div>
@@ -677,11 +718,11 @@ function openSheet(t) {
       <label class="f">worth it?</label>
       <div class="seg rating" id="f-rate">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${v}<small>${l}</small></button>`).join('')}</div>
       ${splitBlock(t, f)}
-      <button type="button" class="more-toggle" data-more="1">${f.more ? 'Hide details' : `More details · ${f.store ? esc(f.store) + ' · ' : ''}${esc(f.date)}`}</button>
+      <button type="button" class="more-toggle" data-more="1">${f.more ? 'Hide details' : `More details · ${f.store ? esc(f.store) + ' · ' : ''}${esc(showDay(f.date))}`}</button>
       <div class="more" ${f.more ? '' : 'hidden'}>
         <div class="grid2">
           <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
-          <div><label class="f">date</label><input class="input" id="f-date" type="date" value="${esc(f.date)}"></div>
+          <div><label class="f">date</label>${dayInput('f-date', f.date)}</div>
         </div>
         <label class="f">account</label>
         <select class="input" id="f-acct"><option value="">—</option>${S.data.accounts.map((a) => `<option value="${esc(a.id)}" ${f.account_id === a.id ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select>
@@ -690,6 +731,7 @@ function openSheet(t) {
       <div class="actions">
         <button class="btn" data-act="save">${isNew ? 'Log it' : pending ? 'Confirm' : 'Save'}</button>
         ${pending ? '<button class="btn ghost" data-act="skip" title="Transfers, card payments, etc.">Not spending</button>' : ''}
+        ${!isNew && t.amount > 0 ? ((S.data.returns || []).some((r) => r.tx_id === t.id) ? '<button class="btn ghost" data-act="toreturns" disabled>In returns ✓</button>' : '<button class="btn ghost" data-act="toreturns">Return it</button>') : ''}
         ${!isNew && !pending ? '<button class="btn danger" data-act="delete">Delete</button>' : ''}
       </div>
     </div></div>`;
@@ -698,7 +740,7 @@ function openSheet(t) {
     f.amount = $('#f-amount').value.replace(/[^0-9.]/g, '');
     if ($('#f-share')) f.share = $('#f-share').value.replace(/[^0-9.]/g, '');
     f.store = $('#f-store').value.trim(); f.item = $('#f-item').value.trim();
-    f.date = $('#f-date').value; f.note = $('#f-note').value.trim(); f.account_id = $('#f-acct').value || null;
+    { const v = $('#f-date').value; const d = parseDay(v); f.badDate = d === null; if (d) f.date = d; else if (!v.trim()) f.date = ''; } f.note = $('#f-note').value.trim(); f.account_id = $('#f-acct').value || null;
   };
   draw();
   if (isNew) setTimeout(() => $('#f-amount')?.focus(), 50);
@@ -722,6 +764,7 @@ function openSheet(t) {
       if (b.dataset.act === 'save') {
         const amount = Math.round(parseFloat(f.amount) * 100);
         if (!amount && amount !== 0 || Number.isNaN(amount)) return toast('Add an amount');
+        if (f.badDate) return toast('Date should look like 11/3/2026');
         if (!f.date) return toast('Add a date');
         const payload = { account_id: f.account_id, date: f.date, store: f.store, item: f.item, amount, tab: f.tab, category_id: f.category_id, rating: f.rating, note: f.note };
         if (f.split) {
@@ -734,6 +777,9 @@ function openSheet(t) {
         if (isNew) await api('/tx', { body: payload });
         else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
         toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');
+      } else if (b.dataset.act === 'toreturns') {
+        await api('/returns', { body: { ids: [t.id] } });
+        toast('Added to returns');
       } else if (b.dataset.act === 'skip') {
         await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } });
         toast('Hidden · will skip ones like it');
@@ -842,11 +888,11 @@ document.addEventListener('click', async (e) => {
     if (a === 'trip') { S.trip = el.dataset.id ? Number(el.dataset.id) : null; S.sel = null; render(); window.scrollTo(0, 0); return; }
     if (a === 'newtrip') { openTripSheet(null); return; }
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
-    if (a === 'view') { if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; S.cat = null; S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
-    else if (a === 'mode') { S.mode = el.dataset.m; render(); }
+    if (a === 'view') { if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
+    else if (a === 'mode') { S.mode = el.dataset.m; localStorage.mode = S.mode; render(); }
     else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
     else if (a === 'step') step(Number(el.dataset.d));
-    else if (a === 'cat') { const c = el.dataset.c; S.cat = c === '' ? null : c === 'none' ? 'none' : Number(c); render(); }
+    else if (a === 'cat') { const c = el.dataset.c; S.cat = c === '' ? null : c === 'none' ? 'none' : Number(c); localStorage.cats = JSON.stringify({ ...savedCats(), [S.view]: S.cat }); render(); }
     else if (a === 'new') openSheet(null);
     else if (a === 'select') { S.sel = S.sel ? null : new Set(); render(); }
     else if (a === 'pick') { const id = Number(el.dataset.id); S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); render(); }
@@ -885,7 +931,7 @@ document.addEventListener('click', async (e) => {
       else { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'confirmed' } }); toast(`Confirmed · ${catById(t.category_id).name}`); }
       await load();
     }
-    else if (a === 'confirmall') { await api('/tx/confirm-all', { body: {} }); toast('Accepted'); await load(); }
+    else if (a === 'confirmall') { const ids = el.dataset.ids ? el.dataset.ids.split(',').map(Number) : undefined; await api('/tx/confirm-all', { body: ids ? { ids } : {} }); S.sel = null; toast('Accepted'); await load(); }
     else if (a === 'addcat') {
       const tab = el.dataset.tab;
       const name = prompt(`New category in ${TABS.find((t) => t.id === tab).label}:`);
@@ -957,7 +1003,8 @@ document.addEventListener('change', async (e) => {
   if (e.target.id === 'imp-tab') fillImportCats();
   if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
   if (e.target.dataset.act === 'retfield') {
-    const { id, f } = e.target.dataset; const v = e.target.value.trim();
+    const { id, f } = e.target.dataset; let v = e.target.value.trim();
+    if (f === 'due_date') { v = parseDay(v); if (v === null) return toast('Dates should look like 11/3/2026'); }
     const r = S.data.returns.find((x) => x.id === Number(id));
     try { await api('/returns/' + id, { method: 'PATCH', body: { [f]: v } }); r[f] = f === 'due_date' ? v || null : v; if (f === 'due_date') render(); }
     catch (err) { toast(err.message); }
