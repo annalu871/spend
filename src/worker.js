@@ -331,8 +331,15 @@ async function receiptItem(env, token, t) {
     ],
     max_tokens: 40,
   });
-  const ans = String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0].replace(/^["'\s]+|["'.\s]+$/g, '').slice(0, 70);
+  const ans = tidyItem(String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0]);
   return !ans || /^none\b/i.test(ans) ? null : ans;
+}
+// lowercase, no quotes, and a leading "dec 28" written as 12/28 so stays and flights all start the same way
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function tidyItem(s) {
+  s = s.replace(/^["'\s]+|["'.\s]+$/g, '').toLowerCase();
+  s = s.replace(/^([a-z]{3})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?\b/, (m, mo, d) => (MONTHS.includes(mo) ? `${MONTHS.indexOf(mo) + 1}/${Number(d)}` : m));
+  return s.slice(0, 70);
 }
 
 // Unchecked purchases with no item. Recent ones get one retry per day, since receipts can arrive late.
@@ -395,7 +402,8 @@ const STAY_BATCH = 3; // each: 1 search + up to 10 emails + 1 AI call, so a run 
 async function stayItem(env, token, t, siblings) {
   const day = Date.parse(t.date + 'T12:00:00Z') / 1000;
   const words = merchantWords(t);
-  const q = `(${words.map((w) => `from:${w}`).join(' OR ')}) {confirmed confirmation reservation booking receipt} after:${day - 45 * 86400} before:${day + 3 * 86400}`;
+  // bookings are often made months before the card is charged, so look back half a year, at confirmations only
+  const q = `(${words.map((w) => `from:${w}`).join(' OR ')}) subject:(confirmed OR confirmation OR reservation OR booked OR receipt OR charged OR payment) after:${day - 180 * 86400} before:${day + 3 * 86400}`;
   const auth = { authorization: `Bearer ${token}` };
   const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=${encodeURIComponent(q)}`, { headers: auth });
   if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
@@ -407,7 +415,7 @@ async function stayItem(env, token, t, siblings) {
     const text = emailText(msg.payload).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim() || msg.snippet || '';
     if (emailIsMerchant(words, hdr('from'), hdr('subject'), text)) emails.push({ date: hdr('date'), subject: hdr('subject'), text: text.slice(0, 800) });
   }
-  if (!emails.length) return null;
+  if (!emails.length) { console.log('stay', t.id, 'emails', ids.length, 'from merchant', 0); return null; }
   const others = siblings.filter((o) => o.id !== t.id).map((o) => `$${dollars(o.amount)} on ${o.date}`).join(', ');
   const out = await env.AI.run(GUESS_MODEL, {
     messages: [
@@ -416,7 +424,8 @@ async function stayItem(env, token, t, siblings) {
     ],
     max_tokens: 40,
   });
-  const ans = String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0].replace(/^["'\s]+|["'.\s]+$/g, '').slice(0, 70);
+  const ans = tidyItem(String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0]);
+  console.log('stay', t.id, 'emails', ids.length, 'from merchant', emails.length, 'answer', ans);
   return !ans || /^none\b/i.test(ans) ? null : ans;
 }
 async function gmailStays(env, token) {
@@ -431,6 +440,12 @@ async function gmailStays(env, token) {
     const st = results.filter((t) => isStay(t) && !/^\d{1,2}\/\d{1,2}/.test(t.item)).map((t) => env.DB.prepare("UPDATE transactions SET gmail_checked='stay' WHERE id=?").bind(t.id));
     for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
     await setSetting(env, 'gmail_stays_v2', '1');
+  }
+  if (!(await getSetting(env, 'gmail_stays_v3'))) { // stays not found in the 6 weeks before the charge get a look further back
+    const { results } = await env.DB.prepare("SELECT id, store, raw FROM transactions WHERE item='' AND source='simplefin' AND amount > 0 AND status!='ignored' AND gmail_checked IS NOT NULL").all();
+    const st = results.filter(isStay).map((t) => env.DB.prepare("UPDATE transactions SET gmail_checked='stay' WHERE id=?").bind(t.id));
+    for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+    await setSetting(env, 'gmail_stays_v3', '1');
   }
   const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='stay' ORDER BY date DESC LIMIT ${STAY_BATCH}`).all();
   if (!results.length) return { checked: 0 };
