@@ -927,6 +927,34 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+  // --- bank file import: rows {date, raw, amount} (cents, positive = spent), parsed in the browser ---
+  // Comes in like synced purchases: to review, with guesses; money in is hidden. A row is skipped when
+  // something already saved has the same amount within 3 days (synced, imported, or this file before).
+  if (path === '/import/bank' && method === 'POST') {
+    const rows = (Array.isArray(body.rows) ? body.rows : [])
+      .filter((r) => isDate(r.date) && Number.isFinite(r.amount) && r.amount !== 0)
+      .map((r) => ({ date: r.date, raw: String(r.raw || '').trim().slice(0, 300), amount: Math.round(r.amount) }));
+    if (!rows.length) return json({ added: 0, dupes: 0 });
+    const dates = rows.map((r) => r.date).sort();
+    const { results: have } = await env.DB.prepare("SELECT date, amount FROM transactions WHERE date BETWEEN date(?,'-3 days') AND date(?,'+3 days')")
+      .bind(dates[0], dates[dates.length - 1]).all();
+    const day = (d) => Date.parse(d + 'T00:00:00Z') / 864e5;
+    const pool = new Map(); // amount -> days of saved rows, each used once
+    for (const h of have) { if (!pool.has(h.amount)) pool.set(h.amount, []); pool.get(h.amount).push(day(h.date)); }
+    const stmts = []; let dupes = 0;
+    for (const r of rows) {
+      const list = pool.get(r.amount) || [], d = day(r.date);
+      let best = -1;
+      for (let i = 0; i < list.length; i++) if (Math.abs(list[i] - d) <= 3 && (best < 0 || Math.abs(list[i] - d) < Math.abs(list[best] - d))) best = i;
+      if (best >= 0) { list.splice(best, 1); dupes++; continue; }
+      stmts.push(env.DB.prepare("INSERT INTO transactions(date,store,item,raw,amount,status,source) VALUES(?,?,'',?,?,?,'bank')")
+        .bind(r.date, cleanStore(r.raw), r.raw, r.amount, r.amount > 0 ? 'pending' : 'ignored'));
+    }
+    for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+    if (stmts.length) await resuggest(env);
+    return json({ added: stmts.length, dupes });
+  }
+
   // --- import (rows already parsed in the browser) ---
   if (path === '/import' && method === 'POST') {
     const rows = Array.isArray(body.rows) ? body.rows : [];

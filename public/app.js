@@ -757,6 +757,12 @@ function viewSettings() {
         <button class="chip add" data-act="addcat" data-tab="${t.id}">+ add</button>`).join('')}
     </div>
     <div class="section">
+      <h3>Import from your bank</h3>
+      <p>The bank sync only reaches back 3 months. For older spending, download your transactions as a CSV from your bank's website and pick the file here. Purchases come in to review with guesses, money coming in is hidden, and anything already here is skipped, so overlapping dates are fine.</p>
+      <div style="margin-top:12px"><input type="file" id="bimp-file" accept=".csv,text/csv"></div>
+      <div id="bimp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
+    </div>
+    <div class="section">
       <h3>Import from your spreadsheet</h3>
       <p>In Google Sheets, open a tab and choose File → Download → CSV, then pick it here. Columns like date, store, item, $, category, and "worth it" are found automatically. Imported rows count as confirmed and teach the auto-categorizer.</p>
       <div class="grid2">
@@ -958,6 +964,76 @@ async function runImport(file) {
     } catch (e) { toast(e.message); }
   };
 }
+// Bank exports: a date column, a description, and either one amount column (spending shown as
+// negative or positive, whichever most rows are) or separate debit / credit columns.
+function bankDate(v) {
+  v = v.trim();
+  let m = v.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\b/);
+  if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  return null;
+}
+function bankNum(v) {
+  v = (v || '').trim(); if (!v) return null;
+  const neg = /^\(.*\)$/.test(v) || /^-|-$|^\$?\s*-/.test(v);
+  const n = parseFloat(v.replace(/[^0-9.]/g, ''));
+  return Number.isNaN(n) ? null : Math.round(n * 100) * (neg ? -1 : 1);
+}
+function buildBankImport(text) {
+  const rows = parseCSV(text.replace(/^﻿/, ''));
+  const hi = rows.findIndex((r) => r.some((c) => /date/i.test(c)) && r.some((c) => /amount|debit|withdraw/i.test(c)));
+  if (hi < 0) return { error: 'Could not find a header row with date and amount columns. Is this the CSV from your bank?' };
+  const H = rows[hi].map((h) => h.trim().toLowerCase());
+  const col = (...tests) => { for (const t of tests) { const i = H.findIndex((h) => t.test(h)); if (i >= 0) return i; } return -1; };
+  const C = {
+    date: col(/^trans\w*\.? ?date/, /^date$/, /^post\w* ?date/, /date/),
+    desc: col(/^description$/, /desc/, /payee/, /merchant/, /^name$/, /memo/, /detail/),
+    amount: col(/^amount/, /amount/),
+    debit: col(/debit/, /withdraw/, /charge/), credit: col(/credit/, /deposit/),
+  };
+  if (C.desc < 0) return { error: 'Could not find a description column.' };
+  const out = []; let skipped = 0;
+  for (const r of rows.slice(hi + 1)) {
+    const get = (i) => (i >= 0 ? (r[i] || '').trim() : '');
+    const date = bankDate(get(C.date));
+    if (!date) { if (r.some((c) => c.trim())) skipped++; continue; }
+    let v;
+    if (C.amount >= 0) v = bankNum(get(C.amount));
+    else { const d = bankNum(get(C.debit)), c = bankNum(get(C.credit)); v = d == null && c == null ? null : Math.abs(d || 0) - Math.abs(c || 0); }
+    if (!v) { skipped++; continue; }
+    out.push({ date, raw: get(C.desc), v });
+  }
+  if (!out.length) return { error: 'No transactions found in that file.' };
+  // one amount column: spending is whichever sign most rows have (cards: purchases outnumber payments)
+  const negSpend = C.amount >= 0 && out.filter((r) => r.v < 0).length > out.filter((r) => r.v > 0).length;
+  return { rows: out, negSpend, single: C.amount >= 0, skipped };
+}
+async function runBankImport(file) {
+  const prev = $('#bimp-preview');
+  const res = buildBankImport(await file.text());
+  if (res.error) { prev.textContent = res.error; return; }
+  let flip = res.negSpend;
+  const show = () => {
+    const rows = res.rows.map((r) => ({ date: r.date, raw: r.raw, amount: flip ? -r.v : r.v }));
+    const buys = rows.filter((r) => r.amount > 0), dates = rows.map((r) => r.date).sort();
+    const sample = buys.slice(0, 3).map((r) => `${esc(r.raw)} ${money(r.amount, false)}`).join(' · ');
+    prev.innerHTML = `Found <b>${buys.length}</b> purchases (${money(buys.reduce((a, r) => a + r.amount, 0), false)}) from ${dates[0]} to ${dates[dates.length - 1]}${rows.length - buys.length ? `, plus ${rows.length - buys.length} money in (hidden)` : ''}${res.skipped ? `, skipping ${res.skipped} other rows` : ''}.
+      ${sample ? `<br>For example: ${sample}` : ''}
+      ${res.single ? `<br><label style="display:inline-flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="bimp-flip" ${flip ? '' : 'checked'}> purchases are positive in this file</label>` : ''}
+      <div style="margin-top:10px"><button class="btn small" id="bimp-go">Import</button></div>`;
+    const fl = $('#bimp-flip'); if (fl) fl.onchange = () => { flip = !fl.checked; show(); };
+    $('#bimp-go').onclick = async () => {
+      try {
+        $('#bimp-go').disabled = true;
+        const out = await api('/import/bank', { body: { rows } });
+        toast(`Added ${out.added}${out.dupes ? ` · ${out.dupes} already here` : ''}`);
+        $('#bimp-file').value = ''; prev.textContent = ''; await load();
+      } catch (e) { toast(e.message); $('#bimp-go').disabled = false; }
+    };
+  };
+  show();
+}
 function fillImportCats() {
   const sel = $('#imp-cat'); if (!sel) return;
   sel.innerHTML = '<option value="">from the file</option>' + catsFor($('#imp-tab').value).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
@@ -1102,6 +1178,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
   if (e.target.id === 'imp-tab') fillImportCats();
   if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
+  if (e.target.id === 'bimp-file' && e.target.files[0]) runBankImport(e.target.files[0]);
   if (e.target.dataset.act === 'retfield') {
     const { id, f } = e.target.dataset; let v = e.target.value.trim();
     if (f === 'due_date') { v = parseDay(v); if (v === null) return toast('Dates should look like 11/3/2026'); }

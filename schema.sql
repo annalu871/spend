@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   status TEXT NOT NULL,         -- pending | confirmed | ignored
   skip_suggested INTEGER NOT NULL DEFAULT 0,
   confidence REAL,
-  source TEXT NOT NULL,         -- simplefin | manual | import
+  source TEXT NOT NULL,         -- simplefin | manual | import | bank
   gmail_checked TEXT,           -- date Gmail was last searched for this purchase's receipt
   ai_label TEXT,                -- AI category guess: category id, 'skip', or '' when unsure
   ai_key TEXT,                  -- what that guess was made from; a new guess is asked for when it changes
