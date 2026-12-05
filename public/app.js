@@ -587,8 +587,12 @@ function insightSummary(tab) {
   const stores = new Map();
   for (const t of now) { const k = (t.store || t.raw || '?').toLowerCase(); const v = stores.get(k) || { n: t.store || t.raw, c: 0, a: 0, b: 0, rows: [] }; v.c++; v.a += amt(t); v.rows.push(t); stores.set(k, v); }
   for (const t of before) { const v = stores.get((t.store || t.raw || '?').toLowerCase()); if (v) v.b += prevAmt(t); }
-  const rep = [...stores.values()].filter((v) => v.c >= 3).sort((a, b) => b.a - a.a).slice(0, 6);
-  if (rep.length) L.push(`Repeat stores: ${rep.map((v) => `${v.n} ${v.c}x ${usd(v.a)}${P ? ` (before ${usd(v.b)})` : ''} [${sat(v.rows)}]`).join('; ')}.`);
+  // every notable store with how it felt, so stores in the same category can be compared
+  const cat1 = (v) => { const c = catById(v.rows[0].category_id); return c && v.rows.every((t) => t.category_id === v.rows[0].category_id) ? ` in ${c.name}` : ''; };
+  const top = [...stores.values()].sort((a, b) => b.a - a.a).slice(0, 10);
+  // what was bought there, with how each felt: the AI should name the items, not just the store
+  const items = (rows) => [...rows].sort((a, b) => amt(b) - amt(a)).filter((t) => t.item).slice(0, 5).map((t) => `${t.item}${t.rating != null ? ` (${RATE_WORD[t.rating]})` : ''}`).join(', ');
+  if (top.length) L.push(`Stores (purchases, spend${P ? ', before' : ''}, how it felt, items):\n${top.map((v) => `- ${v.n}${cat1(v)}: ${v.c}x ${usd(v.a)}${P ? `, before ${usd(v.b)}` : ''} [${sat(v.rows)}]${items(v.rows) ? ` items: ${items(v.rows)}` : ''}`).join('\n')}`);
   const byKey = (f) => { const m = new Map(); for (const t of now) { const k = f(t); const v = m.get(k) || { a: 0, c: 0, items: [] }; v.a += amt(t); v.c++; v.items.push(t); m.set(k, v); } return m; };
   if (S.mode === 'month') {
     const wk = byKey((t) => Math.min(4, Math.floor((Number(t.date.slice(8, 10)) - 1) / 7)));

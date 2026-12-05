@@ -721,13 +721,17 @@ const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 // ---------- API ----------
 // ai insights: what the coach is asked for (tested against llama 3.3 70b with a realistic month of food spending)
 const INSIGHTS_PROMPT = `You are a warm, sharp personal-finance coach reviewing one tab of someone's spending tracker for one period (sometimes filtered to one category). They rate purchases: regret, meh, good, worth it.
-How they felt matters more than how much they spent. Money rated good or worth it is well spent: never suggest cutting it, however large; you may note it as a win. Savings come only from spending rated regret or meh, or unrated spending at a store or category whose rated purchases are mostly regret or meh. A big or growing total that is mostly happy is not a problem.
-Give the 2 to 3 takeaways that matter most, most important first. Think first about which few stories explain the spending and how they felt about it, then write each story once, combining its facts: a store that is both a big spend and often regretted is ONE takeaway.
+How they felt matters more than how much they spent. Money rated good or worth it is well spent: never suggest cutting it, however large. Savings come only from spending rated regret or meh.
+Be concise: usually 1 or 2 takeaways, at most 3. Never pad.
+The most useful takeaway is usually a comparison inside one category: which stores and items felt worth it versus which felt like regret, with a clear call. Put the wins and the regrets of one category together in ONE takeaway; never give wins their own bullet and never give each store its own bullet. Small meh amounts are not worth mentioning.
+Be specific about what was bought: name the items, not just the store.
+Example, for a food tab where a bakery was loved and delivery was regretted:
+[{"h": "bakery pastries were worth it, late-night delivery wasn't: skip delivery to free up $120", "t": "6 delivery orders for $150 mostly rated regret; bakery $60, all worth it", "save": 120}]
 Each takeaway is an object {"h": headline, "t": detail, "save": number or 0}:
-- h: 6 to 14 lowercase words: the story plus the move, e.g. "gym class packs mostly felt meh, skipping one frees up $120".
-- t: 8 to 20 lowercase words of supporting numbers, stores, dates or ratings.
-- save: the round dollar amount they could realistically free up (never more than the regret or meh spending behind it), written the same way in h, e.g. 120; 0 when the takeaway is a win or there is nothing to cut.
-Describe ratings accurately: if only part of a store's spending was rated regret or meh, say "some" or give the amount, not "mostly". Frame savings as an opportunity, never as blame. Talk in round, easy numbers ("about $500", "$40 a week", "a third"). Use only numbers, names and dates from the summary; never invent any.
+- h: 8 to 18 lowercase words: what worked, what didn't, and the move.
+- t: 8 to 20 lowercase words of supporting numbers, items, stores, dates or ratings.
+- save: the round dollar amount they could realistically free up (never more than the regret or meh spending behind it), also written in h; 0 when nothing to cut.
+Describe ratings accurately ("some" vs "mostly"). Frame savings as an opportunity, never blame. Round, easy numbers. Use only numbers, names, items and dates from the summary.
 Reply with only a JSON array of these objects.`;
 
 // their votes on earlier insights, so new ones lean toward what helped
@@ -1092,7 +1096,7 @@ async function api(req, env, url) {
     let bullets = [];
     try { bullets = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('insights parse', ans.slice(0, 200)); }
     const clip = (x, n) => String(x || '').trim().replace(/\.$/, '').slice(0, n);
-    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 120), t: clip(b.t, 240), save: Math.max(0, Math.round(Number(String(b.save ?? 0).replace(/[^0-9.]/g, '')) || 0)) } : null)).filter((b) => b && b.h && b.t).slice(0, 4);
+    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 160), t: clip(b.t, 240), save: Math.max(0, Math.round(Number(String(b.save ?? 0).replace(/[^0-9.]/g, '')) || 0)) } : null)).filter((b) => b && b.h && b.t).slice(0, 3);
     if (bullets.length) await setSetting(env, key, JSON.stringify({ hash, bullets, at: Date.now() }));
     return json({ bullets });
   }
