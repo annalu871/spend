@@ -221,22 +221,27 @@ async function runVenmo() {
   if (changed) await load();
 }
 let gmailBusy = false;
+let gmailLoud = false; // the button pressed while a quiet run is going makes that run show its progress
 async function runGmail(loud) {
-  if (gmailBusy || !S.data?.gmail?.connected) return;
-  gmailBusy = true;
-  let filled = 0;
+  if (gmailBusy) { if (loud) { gmailLoud = true; toast('Already reading receipts, updates will show as they come in'); } return; }
+  if (!S.data?.gmail?.connected) return;
+  gmailBusy = true; gmailLoud = !!loud;
+  let filled = 0, shown = 0;
   try {
     for (let i = 0; i < 100; i++) {
       const r = await api('/gmail/match', { body: {} });
-      if (r.error) { if (loud) toast(r.error); break; }
+      if (r.error) { if (gmailLoud) toast(r.error); break; }
       filled += r.filled;
       if (!r.remaining || !r.checked) break;
-      if (loud) toast(`Reading receipts… ${r.remaining} left`);
+      if (gmailLoud) toast(`Reading receipts… ${filled ? `${filled} filled, ` : ''}${r.remaining} left`);
+      // show what's been found every few rounds instead of only at the end
+      if (filled > shown && i % 5 === 4) { shown = filled; await load(); }
     }
-    if (filled || loud) toast(filled ? `Gmail filled in ${filled} purchase${filled === 1 ? '' : 's'}` : 'No new receipts found');
-  } catch (err) { if (loud && err.message !== 'signed out') toast(err.message); }
+    if (filled || gmailLoud) toast(filled ? `Gmail filled in ${filled} purchase${filled === 1 ? '' : 's'}` : 'No new receipts found');
+  } catch (err) { if (gmailLoud && err.message !== 'signed out') toast(err.message); }
   finally { gmailBusy = false; }
-  if (filled || loud) { await load(); if (S.view === 'settings') fillImportCats(); }
+  if (filled || gmailLoud) { await load(); if (S.view === 'settings') fillImportCats(); }
+  gmailLoud = false;
   if (filled) runGuess(); // receipts tell it what was bought
 }
 
