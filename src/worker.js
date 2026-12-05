@@ -851,6 +851,12 @@ async function api(req, env, url) {
     if (!ids.length) return bad('Nothing selected');
     let stmt;
     if (body.status === 'ignored') stmt = "UPDATE transactions SET status='ignored', skip_suggested=0 WHERE id=?";
+    else if ('category_id' in body && body.category_id == null) {
+      // take the tag off: the purchase stays where it is, as needing a category
+      const st = ids.map((id) => env.DB.prepare("UPDATE transactions SET category_id=NULL, skip_suggested=0 WHERE id=? AND status='confirmed'").bind(id));
+      for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+      return json({ ok: true, updated: ids.length });
+    }
     else if ('trip_id' in body) {
       const tid = body.trip_id ? Number(body.trip_id) : null;
       const st = ids.map((id) => env.DB.prepare('UPDATE transactions SET trip_id=?, trip_set=1 WHERE id=?').bind(tid, id));

@@ -308,13 +308,21 @@ async function newCategory(tab) {
 function openBulkSheet(ids) {
   const first = S.data.transactions.find((t) => t.id === ids[0]);
   const f = { tab: first?.tab || (TABS.some((x) => x.id === S.view) ? S.view : 'spaces'), category_id: null };
+  const picked = S.data.transactions.filter((t) => ids.includes(t.id));
+  const tagged = picked.filter((t) => t.category_id != null && t.status === 'confirmed').length;
+  const onTrip = picked.filter((t) => t.trip_id).length;
   const root = $('#sheet-root');
   const draw = () => {
     root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
       <div class="grab"></div>
       <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
       ${catPicker(f.category_id)}
-      ${openTrips().length ? `<div class="bulktrip">${tripPicker(tripsNear(today(), -1).slice(0, 8), -1).replace('class="on"', 'class=""').replace('>none<', '>no trip<')}</div>` : ''}
+      ${openTrips().length ? `<div class="bulktrip">${tripPicker(tripsNear(today(), -1).slice(0, 8), -1).replace(/<button[^>]*data-trip="0"[^>]*>none<\/button>/, '')}</div>` : ''}
+      <div class="actions rm">
+        <button class="btn ghost" data-act="untag" ${tagged ? '' : 'disabled'}>Remove tag</button>
+        <button class="btn ghost" data-act="untrip" ${onTrip ? '' : 'disabled'}>Remove trip</button>
+        <button class="btn ghost" data-act="close">Cancel</button>
+      </div>
     </div></div>`;
   };
   const close = () => { root.innerHTML = ''; root.onclick = null; };
@@ -326,7 +334,14 @@ function openBulkSheet(ids) {
     if (b.dataset.act === 'close') return close();
     try {
       let c = null;
-      if (b.dataset.trip) {
+      if (b.dataset.act === 'untag') {
+        root.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+        await api('/tx/bulk', { body: { ids, category_id: null } });
+        close(); S.sel = null;
+        toast(`Removed the tag from ${tagged}`); await load();
+        return;
+      }
+      if (b.dataset.trip || b.dataset.act === 'untrip') {
         const tid = Number(b.dataset.trip) || null;
         root.querySelectorAll('button').forEach((x) => { x.disabled = true; });
         await api('/tx/bulk', { body: { ids, trip_id: tid } });
@@ -920,7 +935,7 @@ function viewSettings() {
       <h3>Tabs &amp; categories</h3>
       <p>Rename each tab and the short description under its total.<br>
       <b>◎ Focus</b> marks a tab you want to keep an eye on: it gets a spot on the bottom bar, its own breakdown on home with how it compares to the last period, and a worth-it total. Tabs without it are in the ☰ menu; their spending still counts everywhere.<br>
-      For each category: ↑ ↓ to reorder its chips, move it to another tab, or remove it (its purchases stay, uncategorized). Trips has no categories: purchases go on a trip by its dates, and count there instead of in their own tab.</p>
+      For each category: ↑ ↓ to reorder its chips, move it to another tab, or remove it (its purchases stay, uncategorized). Trips has no categories: purchases go on a trip when you pick it, or when the AI sees they clearly belong (a flight, a hotel, a place there), and count there instead of in their own tab.</p>
       ${ALL_TABS.map((t) => `<div class="tabedit">
           <input class="input" value="${esc(t.label)}" data-act="renametab" data-tab="${t.id}" data-f="label" maxlength="24" aria-label="Tab name">
           <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description"></div>

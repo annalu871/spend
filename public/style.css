@@ -157,6 +157,7 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .sheet .rawdesc { font-size: 12px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; margin-top: 4px; word-break: break-all; }
 .sheet .actions { display: flex; gap: 10px; margin-top: 22px; align-items: center; }
 .sheet .actions .btn:first-child { flex: 1; }
+.sheet .actions.rm .btn { flex: 1; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
 @keyframes up { from { transform: translateY(30px); opacity: .4; } }
 @keyframes fade { from { opacity: 0; } }
 
