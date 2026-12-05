@@ -434,10 +434,14 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .period button:hover { background: rgba(255,255,255,.6); color: var(--ink); }
 .period .label { min-width: 64px; padding: 4px 6px; background: var(--card); border-radius: 7px; box-shadow: 0 1px 2px rgba(0,0,0,.06); font-weight: 550; }
 .ins-save { color: var(--r3); font-weight: 650; }
-.ins-vote { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: 1px; }
-.ins-vote button { font-size: 12px; padding: 1px 4px; border-radius: 6px; opacity: .35; filter: grayscale(1); }
-.ins-vote button:hover { opacity: .7; }
-.ins-vote button.on { opacity: 1; filter: none; background: var(--line); }
+.ins-vote { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: -3px; }
+.ins-vote button { display: inline-grid; place-items: center; width: 26px; height: 24px; border-radius: 7px; color: var(--muted); }
+.ins-vote svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ins-vote button.down svg { transform: rotate(180deg); }
+.ins-vote button:hover { color: var(--ink); background: var(--line); }
+.ins-vote button.up.on { color: var(--accent); background: var(--accent-soft); }
+.ins-vote button.down.on { color: #a4502f; background: #f4e4dc; }
+.ins-vote button.on svg { fill: currentColor; fill-opacity: .25; }
 
 /* sheets: no replayed animation on redraw, × in the corner */
 .scrim.still, .sheet.still { animation: none; }

@@ -1118,7 +1118,7 @@ async function api(req, env, url) {
   if (path === '/gmail/match' && method === 'POST') return json(await gmailMatch(env));
   if (path === '/venmo/sync' && method === 'POST') return json(await venmoSync(env));
   // --- ai insights: bullets for one tab and period, kept until the page's summary of it changes ---
-  // 👍 / 👎 on an insight: the last 30 are kept and shown to the AI as what they find useful
+  // thumbs up / down on an insight: the last 30 are kept and shown to the AI as what they find useful
   if (path === '/insights/feedback' && method === 'POST') {
     const h = String(body.h || '').slice(0, 160), t = String(body.t || '').slice(0, 260), vote = Math.sign(Number(body.vote) || 0);
     if (!h) return bad('Missing insight');
@@ -1133,10 +1133,13 @@ async function api(req, env, url) {
     if (!/^\w+$/.test(tab) || !summary || !hash) return bad('Missing summary');
     const key = `insights:${tab}:${period}`;
     const old = JSON.parse((await getSetting(env, key)) || 'null');
-    if (old && old.hash === hash && !body.force) return json({ bullets: old.bullets, cached: true });
+    const feedback = JSON.parse((await getSetting(env, 'insights_feedback')) || '[]');
+    // a vote on this tab since these were written means: write new ones on the next load
+    const votedAfter = old && feedback.some((x) => x.tab === tab && x.at > (old.at || 0));
+    if (old && old.hash === hash && !body.force && !votedAfter) return json({ bullets: old.bullets, cached: true });
     const out = await env.AI.run(GUESS_MODEL, {
       messages: [
-        { role: 'system', content: INSIGHTS_PROMPT + insightsFeedback(JSON.parse((await getSetting(env, 'insights_feedback')) || '[]')) },
+        { role: 'system', content: INSIGHTS_PROMPT + insightsFeedback(feedback) },
         { role: 'user', content: summary },
       ],
       max_tokens: 600,

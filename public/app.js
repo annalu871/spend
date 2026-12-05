@@ -635,11 +635,12 @@ function insLine(b) {
   const inHead = amt && b.h.includes(amt);
   return `<b>${green(b.h)}${amt && !inHead ? `, <span class="ins-save">save about ${esc(amt)}</span>` : ''}.</b> ${esc(b.t)}`;
 }
-// 👍 / 👎 on each insight; the worker keeps the votes and shows them to the AI next time
+// thumbs up / down on each insight; the worker keeps the votes and shows them to the AI next time
 const insVotes = () => { try { return JSON.parse(localStorage.insVotes || '{}'); } catch { return {}; } };
+const THUMB = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M7 10v11"/><path d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 8a2 2 0 0 1-1.9 1.4H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z"/></svg>';
 const insVoteBtns = (key, i, b) => {
   const v = insVotes()[b.h] || 0;
-  return `<span class="ins-vote"><button class="${v === 1 ? 'on' : ''}" data-act="insvote" data-key="${esc(key)}" data-i="${i}" data-v="1" aria-pressed="${v === 1}" aria-label="Helpful">👍</button><button class="${v === -1 ? 'on' : ''}" data-act="insvote" data-key="${esc(key)}" data-i="${i}" data-v="-1" aria-pressed="${v === -1}" aria-label="Not helpful">👎</button></span>`;
+  return `<span class="ins-vote"><button class="up ${v === 1 ? 'on' : ''}" data-act="insvote" data-key="${esc(key)}" data-i="${i}" data-v="1" aria-pressed="${v === 1}" aria-label="Helpful">${THUMB}</button><button class="down ${v === -1 ? 'on' : ''}" data-act="insvote" data-key="${esc(key)}" data-i="${i}" data-v="-1" aria-pressed="${v === -1}" aria-label="Not helpful">${THUMB}</button></span>`;
 };
 function insightsBox(tab) {
   const summary = insightSummary(tab);
