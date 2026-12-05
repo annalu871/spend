@@ -111,7 +111,12 @@ nav.tabs button.on { color: var(--ink); font-weight: 600; }
 .linkbtn:hover { color: var(--ink); }
 .pick { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--faint); display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; }
 .pick.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
-.row.picked, .row.pending.picked, .row.meh.picked { background: #efece4; }
+/* on a trip: counted with the trip, not the category */
+.row.ontrip { border-left: 3px solid var(--r2); padding-left: 11px; }
+.row.ontrip:not(.pending), .row.ontrip.meh:has(.rate) { background: #eaf4ec; border-left-color: var(--r2); }
+.row.ontrip:hover { filter: brightness(.99); }
+.row.ontrip .amount { color: var(--r2); }
+.row.picked, .row.pending.picked, .row.meh.picked, .row.ontrip.picked { background: #efece4; }
 .selbar { position: fixed; left: 0; right: 0; bottom: calc(62px + env(safe-area-inset-bottom)); z-index: 6; padding: 0 12px; }
 .selbar .in { max-width: 600px; margin: 0 auto; display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line);
   border-radius: 14px; padding: 8px 10px 8px 14px; box-shadow: 0 6px 18px rgba(0,0,0,.12); }
@@ -314,3 +319,43 @@ span.chip { cursor: default; }
 .ret-togs { display: flex; gap: 8px; margin: 12px 0 2px; }
 .ret-togs .tog[disabled] { opacity: 1; cursor: default; }
 .ret-top .main[data-act=opentx] { cursor: pointer; }
+
+/* ---------- home ---------- */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 18px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 12px 10px; min-width: 0; }
+.stat span { display: block; font-size: 12px; color: var(--muted); text-transform: lowercase; }
+.stat b { display: block; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; margin-top: 2px; white-space: nowrap; }
+.stat b.pos { color: var(--r3); } .stat b.neg { color: var(--r0); }
+.stat small { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.home-sec { margin-bottom: 18px; }
+.home-h { display: flex; justify-content: space-between; align-items: baseline; margin: 0 4px 6px; }
+.home-h h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0; }
+.home-h .num { font-weight: 650; font-size: 18px; }
+.home-sub { font-size: 12px; color: var(--muted); margin: -2px 4px 8px; }
+.home-note { font-size: 13px; color: var(--muted); margin: 8px 4px; line-height: 1.45; }
+.trow { display: grid; grid-template-columns: minmax(0, 1.2fr) 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left;
+  padding: 10px 14px; border-top: 1px solid var(--line); }
+.trow:first-child { border-top: 0; }
+button.trow:hover { background: #fbfaf7; }
+.tname { font-weight: 550; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tname small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+.tbar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.tbar i { display: block; height: 100%; background: var(--r1); border-radius: 3px; }
+.tamt { text-align: right; }
+.tamt b { font-weight: 600; }
+.delta { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.home-sub .delta { display: inline; }
+.delta.up { color: var(--r0); } .delta.down { color: var(--r3); }
+details.inlist summary { cursor: pointer; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 0 4px 6px; }
+.chip .tgt { color: var(--r1); margin-right: 4px; font-size: 12px; }
+.chip.on .tgt { color: inherit; }
+
+/* settings: per-category options */
+.catopts { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 12px; }
+.opt { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
+.opt.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.opt.on.tgt { background: var(--r1); border-color: var(--r1); }
+.opt.sel { display: inline-flex; align-items: center; gap: 4px; }
+.opt.sel select { border: 0; background: transparent; color: var(--ink); font-family: inherit; font-size: 12px; padding: 0; }
+@media (pointer: coarse) { .opt.sel select { font-size: 16px; } }
+@media (max-width: 420px) { nav.tabs button { min-width: 0; font-size: 11px; } }

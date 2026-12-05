@@ -2,8 +2,15 @@ CREATE TABLE IF NOT EXISTS categories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tab TEXT NOT NULL,            -- spaces | moments | experiences | longterm
   name TEXT NOT NULL,
-  sort INTEGER NOT NULL DEFAULT 0
+  sort INTEGER NOT NULL DEFAULT 0,
+  hidden INTEGER NOT NULL DEFAULT 0,  -- 1 = left off its tab
+  target INTEGER NOT NULL DEFAULT 0,  -- 1 = an area to optimize, shown on home
+  horizon INTEGER NOT NULL DEFAULT 1  -- months each purchase is spread over: 1, 3 or 12
 );
+-- on a database made before these three columns existed:
+--   ALTER TABLE categories ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+--   ALTER TABLE categories ADD COLUMN target INTEGER NOT NULL DEFAULT 0;
+--   ALTER TABLE categories ADD COLUMN horizon INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE IF NOT EXISTS transactions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ext_id TEXT UNIQUE,           -- simplefin account:tx id

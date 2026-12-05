@@ -746,7 +746,9 @@ async function api(req, env, url) {
     ).all()).results;
     const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date FROM trips ORDER BY start_date DESC, id DESC').all()).results;
     const venmo = (await env.DB.prepare("SELECT gmail_id id, date, name, amount, note, tx_id FROM venmo WHERE dir='in' AND date>=date('now','-400 days') ORDER BY date DESC").all()).results;
-    return json({ categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
+    // money in (credits that aren't matched refunds); the app leaves out card payments and transfers
+    const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.raw, -t.amount amount, t.account_id, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
+    return json({ incoming, categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
   }
 
   // --- transactions ---
@@ -906,6 +908,13 @@ async function api(req, env, url) {
         env.DB.prepare('UPDATE categories SET tab=?, sort=(SELECT COALESCE(MAX(sort),0)+1 FROM categories WHERE tab=?) WHERE id=?').bind(body.tab, body.tab, id),
         env.DB.prepare('UPDATE transactions SET tab=? WHERE category_id=?').bind(body.tab, id),
       ]);
+    }
+    // hidden: left off its tab's list and total; target: an area to cut back on, shown on home;
+    // horizon: months each purchase is spread over (1, 3 or 12)
+    if (body.hidden != null || body.target != null || body.horizon != null) {
+      if (body.horizon != null && ![1, 3, 12].includes(Number(body.horizon))) return bad('Horizon is 1, 3 or 12 months');
+      await env.DB.prepare('UPDATE categories SET hidden=COALESCE(?,hidden), target=COALESCE(?,target), horizon=COALESCE(?,horizon) WHERE id=?')
+        .bind(body.hidden == null ? null : body.hidden ? 1 : 0, body.target == null ? null : body.target ? 1 : 0, body.horizon == null ? null : Number(body.horizon), id).run();
     }
     if (body.name != null || body.sort != null)
       await env.DB.prepare('UPDATE categories SET name=COALESCE(?,name), sort=COALESCE(?,sort) WHERE id=?')
