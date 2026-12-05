@@ -380,3 +380,15 @@ details.inlist summary .muted { font-size: 13px; }
 .fgroup.sorting .gname { color: var(--ink); }
 .fgroup.sorting .mv, .tabopts .mv { width: 34px; height: 30px; border-radius: 8px; background: var(--bg); }
 .fgroup.sorting .mv:disabled, .tabopts .mv:disabled { opacity: .3; cursor: default; }
+
+/* ai insights card at the top of a tab */
+.insights { background: var(--card); border-radius: var(--radius); padding: 12px 14px 4px; margin: 4px 0 16px; }
+.insights.folded { padding-bottom: 12px; background: transparent; border: 1px dashed var(--line); }
+.ins-h { display: flex; justify-content: space-between; align-items: center; }
+.ins-t { font-size: 13px; font-weight: 600; color: var(--accent); padding: 0; }
+.ins-t .caret { color: var(--faint); font-size: 11px; margin-left: 2px; }
+.ins-r { color: var(--muted); font-size: 15px; padding: 0 4px; }
+.insights ul { margin: 8px 0 8px; padding-left: 18px; }
+.insights li { font-size: 14px; line-height: 1.45; margin-bottom: 6px; color: var(--ink); }
+.insights li b { font-weight: 600; }
+.ins-wait { font-size: 13px; color: var(--muted); padding: 8px 0 10px; }

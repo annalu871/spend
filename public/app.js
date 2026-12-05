@@ -411,6 +411,7 @@ function viewTrips() {
       + (before.length ? `<div class="sec-h">previous trips</div>${before.map(card).join('')}` : '');
     const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
     return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
+      ${insightsBox('trips')}
       ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div></div>` : ''}
       <div class="trips">${cards}</div>
       <button class="btn ghost newtrip" data-act="newtrip">+ New trip</button>
@@ -539,6 +540,71 @@ function periodBar() {
   </div>`;
 }
 
+// ---------- ai insights (top of each spending tab) ----------
+// The page sends a compact summary of the tab for the period; the worker asks the AI for bullets and
+// keeps the answer until the numbers change. Collapsing the card is remembered in this browser.
+const RATE_WORD = ['regret', 'meh', 'good', 'worth it'];
+const usd = (c) => '$' + Math.round(c / 100).toLocaleString();
+function insightSummary(tab) {
+  const P = prevPeriod();
+  const tx = S.data.transactions.filter((t) => t.status === 'confirmed' && !outOfLog(t) && (tab === 'trips' ? onTrip(t) : t.tab === tab && !onTrip(t)));
+  const now = tx.filter((t) => amt(t) > 0), before = P ? tx.filter((t) => amtIn(t, S.mode, P.y, P.m) > 0) : [];
+  if (!now.length) return null;
+  const sum = (rows, f) => rows.reduce((a, t) => a + f(t), 0);
+  const prevAmt = (t) => (P ? amtIn(t, S.mode, P.y, P.m) : 0);
+  const name = (t) => `${t.store || t.raw || '?'}${t.item ? ` (${t.item})` : ''}`;
+  const groups = tab === 'trips'
+    ? (S.data.trips || []).map((x) => ({ n: x.name, f: (t) => t.trip_id === x.id }))
+    : [...catsFor(tab).map((c) => ({ n: c.name, f: (t) => t.category_id === c.id })), { n: 'uncategorized', f: (t) => t.category_id == null || !catById(t.category_id) }];
+  const L = [];
+  L.push(`Tab: ${tabMeta(tab).label}${tabMeta(tab).hint ? ` (${tabMeta(tab).hint})` : ''}. Period: ${periodLabel()}${P ? `, compared with ${P.label}` : ''}.`);
+  L.push(`Total: ${usd(sum(now, amt))} over ${now.length} purchases${P ? `; previous period ${usd(sum(before, prevAmt))} over ${before.length}` : ''}.`);
+  L.push(`By ${tab === 'trips' ? 'trip' : 'category'} (now${P ? ' | before' : ''} | purchases now):`);
+  for (const g of groups) {
+    const a = now.filter(g.f), b = before.filter(g.f);
+    if (a.length || b.length) L.push(`- ${g.n}: ${usd(sum(a, amt))}${P ? ` | ${usd(sum(b, prevAmt))}` : ''} | ${a.length}`);
+  }
+  const rated = now.filter((t) => t.rating != null);
+  if (rated.length) {
+    L.push(`Ratings (0 regret, 1 meh, 2 good, 3 worth it) on ${rated.length} of ${now.length} purchases: ${RATE_WORD.map((w, r) => `${w} ${usd(sum(rated.filter((t) => t.rating === r), amt))}`).join(', ')}.`);
+    const low = rated.filter((t) => t.rating <= 1).sort((a, b) => amt(b) - amt(a)).slice(0, 6);
+    if (low.length) L.push(`Rated regret or meh: ${low.map((t) => `${name(t)} ${usd(amt(t))} (${RATE_WORD[t.rating]})`).join('; ')}.`);
+  } else L.push('No purchases rated yet.');
+  const stores = new Map();
+  for (const t of now) { const k = (t.store || t.raw || '?').toLowerCase(); const v = stores.get(k) || { n: t.store || t.raw, c: 0, a: 0, b: 0 }; v.c++; v.a += amt(t); stores.set(k, v); }
+  for (const t of before) { const v = stores.get((t.store || t.raw || '?').toLowerCase()); if (v) v.b += prevAmt(t); }
+  const rep = [...stores.values()].filter((v) => v.c >= 3).sort((a, b) => b.a - a.a).slice(0, 6);
+  if (rep.length) L.push(`Repeat stores: ${rep.map((v) => `${v.n} ${v.c}x ${usd(v.a)}${P ? ` (before ${usd(v.b)})` : ''}`).join('; ')}.`);
+  const big = [...now].sort((a, b) => amt(b) - amt(a)).slice(0, 10);
+  L.push(`Biggest purchases: ${big.map((t) => `${shortDate(t.date)} ${name(t)} ${usd(amt(t))}${t.category_id && catById(t.category_id) ? ` [${catById(t.category_id).name}]` : ''}${t.rating != null ? ` rated ${RATE_WORD[t.rating]}` : ''}`).join('; ')}.`);
+  return L.join('\n');
+}
+const strHash = (x) => { let h = 5381; for (let i = 0; i < x.length; i++) h = ((h << 5) + h + x.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+const insFold = () => localStorage.insFold === '1';
+function insightsBox(tab) {
+  const summary = insightSummary(tab);
+  if (!summary) return '';
+  const key = `${tab}|${S.mode}|${S.y}|${S.m}`, hash = strHash(summary);
+  S.ins = S.ins || {};
+  const c = S.ins[key];
+  if (!insFold() && (!c || (c.hash !== hash && !c.loading))) fetchInsights(tab, key, hash, summary, false);
+  const body = insFold() ? '' : !c || c.loading ? '<div class="ins-wait">reading your spending…</div>'
+    : c.error ? `<div class="ins-wait">${esc(c.error)}</div>`
+    : `<ul>${c.bullets.map((b) => { const m = b.match(/^(\w[\w ]{0,14}):\s*(.*)$/); return `<li>${m ? `<b>${esc(m[1])}</b> ${esc(m[2])}` : esc(b)}</li>`; }).join('')}</ul>`;
+  return `<div class="insights ${insFold() ? 'folded' : ''}">
+    <div class="ins-h"><button class="ins-t" data-act="insfold" aria-expanded="${!insFold()}">✦ insights <span class="caret">${insFold() ? '▸' : '▾'}</span></button>
+    ${insFold() || !c || c.loading ? '' : `<button class="ins-r" data-act="insrefresh" data-tab="${tab}" aria-label="Refresh insights">↻</button>`}</div>${body}</div>`;
+}
+async function fetchInsights(tab, key, hash, summary, force) {
+  S.ins[key] = { ...(S.ins[key] || {}), loading: true, hash };
+  try {
+    const r = await api('/insights', { body: { tab, period: `${S.mode}|${S.y}|${S.m}`, hash, summary, force } });
+    S.ins[key] = { hash, bullets: r.bullets || [] };
+    if (!S.ins[key].bullets.length) S.ins[key] = { hash, error: 'No insights yet.' };
+  } catch (e) { S.ins[key] = { hash, error: 'Insights are unavailable right now.' }; }
+  render();
+}
+
 function viewTab(tab) {
   const meta = TABS.find((t) => t.id === tab);
   const inTab = S.data.transactions.filter((t) => t.tab === tab && inView(t) && !outOfLog(t));
@@ -557,6 +623,7 @@ function viewTab(tab) {
   return `
     <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
     ${periodBar()}
+    ${insightsBox(tab)}
     <div class="summary">
       <div class="total num">${show(total)}<small>${esc(meta.hint)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}${hiddenAmt ? ` · ${show(hiddenAmt)} hidden` : ''}${tripAmt ? ` · ${show(tripAmt)} on trips` : ''}</small></div>
       ${worthBox(confirmed, [tab])}
@@ -1194,6 +1261,11 @@ document.addEventListener('click', async (e) => {
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
     if (a === 'menu') { S.menu = !S.menu; render(); }
     else if (a === 'menuclose') { S.menu = false; render(); }
+    else if (a === 'insfold') { localStorage.insFold = insFold() ? '0' : '1'; render(); }
+    else if (a === 'insrefresh') {
+      const tab = el.dataset.tab, summary = insightSummary(tab), key = `${tab}|${S.mode}|${S.y}|${S.m}`;
+      if (summary) { fetchInsights(tab, key, strHash(summary), summary, true); render(); }
+    }
     else if (a === 'homesort') { S.homeSort = !S.homeSort; render(); }
     else if (a === 'tabup' || a === 'tabdown') { const t = el.dataset.tab; await moveTab(t, a === 'tabup' ? -1 : 1); $(`[data-act=${a}][data-tab="${t}"]:not([disabled])`)?.focus(); }
     else if (a === 'homefold') { const f = homeFold(); f[el.dataset.v] = !homeOpen(el.dataset.v); localStorage.homeFold = JSON.stringify(f); render(); }

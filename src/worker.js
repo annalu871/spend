@@ -719,6 +719,16 @@ Reply with only a JSON array listing just the purchases that belong to a trip, n
 const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 
 // ---------- API ----------
+// ai insights: what the coach is asked for (tested against llama 3.3 70b with a realistic month of food spending)
+const INSIGHTS_PROMPT = `You are a sharp, friendly personal-finance coach reviewing one tab of someone's spending tracker. Write 5 bullets from the summary:
+1. "pattern:" where the money goes and how they felt about it (ratings: regret, meh, good, worth it), naming the top category or store with its dollar amount.
+2. "change:" the change from the previous period in dollars and percent, and the category or store that drove most of it.
+3. "unusual:" the most out-of-pattern thing: a purchase far bigger than the rest, a spike, or a store showing up far more than before. Name it with its amount.
+4-5. "save:" one or two concrete moves, each tied to a named store or category with low-rated or fast-growing spending, with a rough dollar amount saved per period. A saving can never be more than what was spent there in the period.
+Every bullet must contain at least one real dollar amount and one real store or category from the summary. Never invent numbers or names. Plain lowercase sentences of 12 to 25 words. If there is no previous period or it was $0, skip "change:"; if nothing stands out, skip "unusual:".
+Example of the style: "change: up $342 (41%) from oct, mostly doordash, which more than doubled to $402 over 9 orders."
+Reply with only a JSON array of strings.`;
+
 async function api(req, env, url) {
   const path = url.pathname.replace(/^\/api/, '');
   const method = req.method;
@@ -1044,6 +1054,29 @@ async function api(req, env, url) {
   // --- Gmail ---
   if (path === '/gmail/match' && method === 'POST') return json(await gmailMatch(env));
   if (path === '/venmo/sync' && method === 'POST') return json(await venmoSync(env));
+  // --- ai insights: bullets for one tab and period, kept until the page's summary of it changes ---
+  if (path === '/insights' && method === 'POST') {
+    const tab = String(body.tab || ''), period = String(body.period || ''), hash = String(body.hash || '');
+    const summary = String(body.summary || '').slice(0, 6000);
+    if (!/^\w+$/.test(tab) || !summary || !hash) return bad('Missing summary');
+    const key = `insights:${tab}:${period}`;
+    const old = JSON.parse((await getSetting(env, key)) || 'null');
+    if (old && old.hash === hash && !body.force) return json({ bullets: old.bullets, cached: true });
+    const out = await env.AI.run(GUESS_MODEL, {
+      messages: [
+        { role: 'system', content: INSIGHTS_PROMPT },
+        { role: 'user', content: summary },
+      ],
+      max_tokens: 600,
+    });
+    let ans = out?.response ?? out?.choices?.[0]?.message?.content ?? '';
+    if (typeof ans !== 'string') ans = JSON.stringify(ans);
+    let bullets = [];
+    try { bullets = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('insights parse', ans.slice(0, 200)); }
+    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => String(b).trim()).filter(Boolean).slice(0, 6).map((b) => b.slice(0, 240));
+    if (bullets.length) await setSetting(env, key, JSON.stringify({ hash, bullets, at: Date.now() }));
+    return json({ bullets });
+  }
   if (path === '/guess' && method === 'POST') {
     const g = await aiGuess(env);
     const t = await aiTrips(env).catch((e) => (console.error('trips', e), { asked: 0, remaining: 0 }));
