@@ -202,7 +202,7 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .login .btn { width: 100%; margin-top: 10px; }
 .err { color: var(--r0); font-size: 13px; margin-top: 10px; min-height: 1em; }
 
-/* toggles (refunded, split) */
+/* toggles (refunded, trip, details) */
 .tog { font-size: 13px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: transparent; }
 .tog.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .tog.auto { background: #2f7d4f; border-color: #2f7d4f; color: #fff; }
@@ -284,13 +284,6 @@ span.chip { cursor: default; }
 .catrow .cattab { width: auto; flex: none; max-width: 110px; padding: 6px 8px; font-size: 13px; }
 .catrow .catmerge { width: auto; flex: none; max-width: 96px; padding: 6px 8px; font-size: 13px; color: var(--muted); }
 /* paid for friends */
-.split-toggle { margin-top: 10px; }
-.splitbox { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
-.split-h { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
-.split-h .linkbtn { font-size: 13px; color: var(--muted); }
-.split-sum { font-size: 13px; color: var(--muted); margin-top: 8px; }
-.venmo-list { margin-top: 8px; display: grid; gap: 4px; font-size: 13px; }
-.venmo-list > div { display: flex; justify-content: space-between; gap: 10px; }
 /* keyboard rating */
 .row.kfocus { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: 10px; }
 

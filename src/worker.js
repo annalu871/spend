@@ -643,7 +643,8 @@ const dayDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 // ---------- Venmo (read from Gmail) ----------
 // Venmo emails every payment, and each one is added whether or not it reaches your bank. Money you
 // send ("You paid X") comes in as a purchase to review (or names the bank's Venmo charge, when there is
-// one); money you get ("X paid you") pays back a purchase you split with friends, or else shows as income.
+// one). Money you get ("X paid you") shows as money in, where the app guesses it as a refund for food or
+// shows, so it comes off that spending.
 // Each email is read once.
 const VENMO_IN = [/^(.+?) paid you \$([\d,]+\.\d\d)/i, /^(.+?) paid your \$([\d,]+\.\d\d) request/i, /^(.+?) completed your .*?\$([\d,]+\.\d\d)/i];
 const VENMO_OUT = [/^you paid (.+?) \$([\d,]+\.\d\d)/i, /^you completed (.+?)'s .*?\$([\d,]+\.\d\d)/i];
@@ -728,12 +729,9 @@ async function addVenmo(env, list) {
 // Money friends sent goes to the split purchase it most likely pays back: one from up to 3 days
 // after to 60 days before the payment that still has that much owed, nearest in time first.
 async function matchVenmo(env) {
-  // a payment already sorted as income (you gave it a category) stays income
-  const { results: pays } = await env.DB.prepare("SELECT v.gmail_id,v.date,v.amount FROM venmo v LEFT JOIN transactions t ON t.ext_id='venmo:'||v.gmail_id WHERE v.dir='in' AND v.tx_id IS NULL AND t.category_id IS NULL ORDER BY v.date").all();
-  if (pays.length) await matchVenmoPays(env, pays);
-  // the rest is income: money in, like a deposit
-  await env.DB.prepare("INSERT OR IGNORE INTO transactions(ext_id,date,store,item,raw,amount,status,source) SELECT 'venmo:'||gmail_id, date, 'Venmo · '||name, note, trim('VENMO from '||name||' '||note), -amount, 'ignored', 'venmo' FROM venmo WHERE dir='in' AND tx_id IS NULL AND amount>0").run();
+  await env.DB.prepare("INSERT OR IGNORE INTO transactions(ext_id,date,store,item,raw,amount,status,source) SELECT 'venmo:'||gmail_id, date, 'Venmo · '||name, note, trim('VENMO from '||name||' '||note), -amount, 'ignored', 'venmo' FROM venmo WHERE dir='in' AND amount>0").run();
 }
+// no longer used: Venmo money in was once matched to purchases split with friends
 async function matchVenmoPays(env, pays) {
   const { results: splits } = await env.DB.prepare(
     `SELECT t.id,t.date,t.amount - t.my_share - COALESCE((SELECT SUM(v.amount) FROM venmo v WHERE v.tx_id=t.id),0) owed
@@ -932,7 +930,7 @@ async function api(req, env, url, ctx) {
     const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date, done, rating, category_id FROM trips ORDER BY start_date DESC, id DESC').all()).results;
     const venmo = (await env.DB.prepare("SELECT gmail_id id, date, name, amount, note, tx_id FROM venmo WHERE dir='in' AND date>=date('now','-400 days') ORDER BY date DESC").all()).results;
     // money in (credits that aren't matched refunds); the app leaves out card payments and transfers
-    const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.item, t.raw, -t.amount amount, t.account_id, t.category_id, t.no_guess, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
+    const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.item, t.raw, -t.amount amount, t.account_id, t.category_id, t.no_guess, t.source, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
     return json({ incoming, categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
   }
 

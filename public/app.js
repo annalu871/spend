@@ -169,12 +169,11 @@ function step(dir) {
 const bankRefunded = (t) => !!t.refunded && t.refunded >= t.paid;
 const outOfLog = (t) => bankRefunded(t);
 
-// What a purchase cost you: the charge, less refunds, and only your share when you paid for friends.
+// What a purchase cost you: the charge, less refunds.
 // t.paid keeps the charge itself; t.amount is what totals and rows use.
 function mine(t) {
   if (t.paid < 0) return t.paid; // money back tagged with a spending category: takes that much off it
   let v = t.paid - (t.refunded || 0);
-  if (t.my_share != null) v = Math.min(t.my_share, v);
   return Math.max(0, v);
 }
 async function load() {
@@ -200,23 +199,6 @@ function gmailSection() {
     </div>`;
 }
 
-// ---------- paid for friends ----------
-const venmoFor = (id) => (S.data.venmo || []).filter((v) => v.tx_id === id);
-function splitBlock(t, f) {
-  if (!f.split) return `<button type="button" class="more-toggle split-toggle" data-split="1">Paid for friends?</button>`;
-  const paid = parseFloat(f.amount) || 0, share = parseFloat(f.share);
-  const owed = Number.isNaN(share) ? null : Math.max(0, paid - share);
-  const got = t ? venmoFor(t.id) : [];
-  const back = got.reduce((a, v) => a + v.amount, 0);
-  return `<div class="splitbox">
-    <div class="split-h"><b>Paid for friends</b><button type="button" class="linkbtn" data-split="1">not split</button></div>
-    <label class="f">how much was yours?</label>
-    <input class="input num" id="f-share" inputmode="decimal" placeholder="$0" value="${f.share ? '$' + esc(f.share) : ''}">
-    ${owed != null ? `<div class="split-sum">friends owe <b>${money(Math.round(owed * 100), true)}</b>${t ? ` · back so far <b>${money(back, true)}</b>${back >= Math.round(owed * 100) ? ' ✓' : ''}` : ''}</div>` : ''}
-    ${got.length ? `<div class="venmo-list">${got.map((v) => `<div><span>${esc(v.name)}${v.note ? ` · ${esc(v.note)}` : ''}</span><span class="num">${shortDate(v.date)} · ${money(v.amount, true)}</span></div>`).join('')}</div>`
-      : t && S.data.gmail?.connected ? '<div class="split-sum muted">Venmo payments from friends show up here once they arrive.</div>' : ''}
-  </div>`;
-}
 let venmoBusy = false;
 async function runVenmo() {
   if (venmoBusy || !S.data?.gmail?.connected) return;
@@ -505,8 +487,8 @@ function viewTrips() {
 function openIncomeSheet(r) {
   const root = $('#sheet-root');
   const cs = catsFor('income');
-  let refund = isRefundCat(catById(r.category_id));
   const g = incGuess(r);
+  let refund = isRefundCat(catById(r.category_id)) || (!!g?.refund && r.source === 'venmo'); // Venmo money in opens on its refund guess
   const draw = () => {
     root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
     <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
@@ -793,10 +775,19 @@ const isRefundCat = (c) => !!c && c.tab === 'income' && /refund|return/i.test(c.
 const nameKey = (r) => String(r.store || r.raw || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 // Guesses for deposits, shown like purchase guesses until you accept them: an income category from earlier
 // deposits by the same name, and for a refund, the spending category of purchases from that store.
+// Money in on Venmo is almost always friends paying you back for food or a show: guessed as a refund for
+// shows activities when the note reads like tickets or an outing, otherwise food.
+const SHOWISH = /tix|ticket|show|concert|comedy|movie|film|theat|musical|game|match|tennis|museum|class|event|festival|party|bowling|karaoke|escape|🎟|🎭|🎤|🎬|🎶/i;
+const venmoRefundCat = (r) => {
+  const sp = cats().filter((c) => c.tab !== 'income' && c.tab !== 'trips');
+  const show = sp.find((c) => /show|activit|entertain|event/i.test(c.name)), food = sp.find((c) => /food|dining|eat|restaurant/i.test(c.name));
+  return (SHOWISH.test(`${r.item} ${r.raw}`) ? show : food) || food || show || null;
+};
 function incGuess(r) {
   const k = nameKey(r);
   if (!k || r.no_guess) return null;
   const c = catById(r.category_id);
+  if (!c && r.source === 'venmo') { const v = venmoRefundCat(r); return v ? { cat: v, refund: true } : null; }
   if (isRefundCat(c)) {
     const buy = S.data.transactions.find((t) => t.status === 'confirmed' && t.paid > 0 && catById(t.category_id) && nameKey(t) === k);
     return buy ? { cat: catById(buy.category_id), refund: true } : null;
@@ -1048,12 +1039,9 @@ function rowHtml(t, showTab) {
   const trip = t.trip_id && S.view !== 'trips' && !tripGuess ? tripById(t.trip_id) : null;
   if (t.bank_pending) tag = `<span class="tag bp" title="not posted at the bank yet">pending</span>` + tag;
   if (tripGuess) tag += `<span class="tag tg">✈ ${esc(tripById(t.trip_id).name)}?</span>`;
-  const back = t.my_share != null ? venmoFor(t.id).reduce((a, v) => a + v.amount, 0) : 0;
-  const owed = t.my_share != null ? Math.max(0, t.paid - t.my_share) : 0;
   const money2 = (c) => money(c, true);
   const sub = [t.paid < 0 ? 'refund' : '', t.item ? t.store || t.raw : '', trip ? `✈ ${trip.name}` : '',
     t.refunded ? `refunded ${money2(t.refunded)}${t.refunded >= t.paid ? '' : ` of ${money2(t.paid)}`}` : '',
-    t.my_share != null ? `split · paid ${money2(t.paid)} · ${back >= owed ? 'paid back ✓' : `${money2(back)} of ${money2(owed)} back`}` : '',
     t.note].filter(Boolean).join(' · ');
   const picked = S.sel?.has(t.id);
   const right = S.sel
@@ -1168,7 +1156,7 @@ function viewSettings() {
     </div>
     <div class="section">
       <h3>Import from Venmo</h3>
-      <p>Venmo payments come in from Gmail as they happen. For older ones, open venmo.com, go to Statements, and download a CSV for each month (several at once is fine). Money you sent comes in to review; money you got pays back a split purchase or shows as income. Payments already here are skipped.</p>
+      <p>Venmo payments come in from Gmail as they happen. For older ones, open venmo.com, go to Statements, and download a CSV for each month (several at once is fine). Money you sent comes in to review; money you got shows on the income tab, guessed as a refund for food or shows (pick another category if it isn't). Payments already here are skipped.</p>
       <div style="margin-top:12px"><input type="file" id="vimp-file" accept=".csv,text/csv" multiple></div>
       <div id="vimp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
     </div>
@@ -1192,7 +1180,7 @@ function openSheet(t) {
   const pending = t?.status === 'pending';
   const f = isNew
     ? { date: today(), store: '', item: '', amount: '', tab: TABS.some((x) => x.id === S.view) ? S.view : 'spaces', category_id: typeof S.cat === 'number' ? S.cat : null, rating: null, note: '', account_id: null }
-    : { ...t, amount: (t.paid / 100).toFixed(2), share: t.my_share == null ? '' : (t.my_share / 100).toFixed(2), split: t.my_share != null, tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
+    : { ...t, amount: (t.paid / 100).toFixed(2), tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
   // refunded by hand = a refund row on the purchase (like one found in the bank); only those can be switched off here
   const manualOn = !!t?.manual_refund;
   const refundRow = !!t && t.paid < 0; // money back tagged with a spending category
@@ -1218,13 +1206,11 @@ function openSheet(t) {
       ${catPicker(f.category_id)}
       <div class="seg rating rate1" id="f-rate" role="group" aria-label="worth it?">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="ret-togs">
-        <button type="button" class="tog ${f.split ? 'on' : ''}" data-split="1" aria-pressed="${!!f.split}">split</button>
         <button type="button" class="tog ${f.refundedOn ? 'on' : ''} ${autoRefund ? 'auto' : ''}" data-refunded="1" aria-pressed="${f.refundedOn}" ${autoRefund ? 'disabled title="Found in your bank"' : ''}>${f.refundedOn ? 'refunded ✓' : 'refunded'}</button>
         ${near.length ? `<button type="button" class="tog ${f.trip_id ? 'on' : ''}" data-tripmore="1" aria-expanded="${!!f.tripOpen}">✈ ${f.trip_id && tripById(f.trip_id) ? esc(tripById(f.trip_id).name) : 'trip'} ${f.tripOpen ? '▴' : '▾'}</button>` : ''}
         <button type="button" class="tog ${f.more ? 'on' : ''}" data-more="1" aria-expanded="${!!f.more}">${f.more ? 'details ▴' : `${f.store ? esc(f.store) + ' · ' : ''}${esc(showDay(f.date))} ▾`}</button>
       </div>
       ${f.tripOpen && near.length ? tripPicker(near, f.trip_id) : ''}
-      ${f.split ? splitBlock(t, f) : ''}
       <div class="more" ${f.more ? '' : 'hidden'}>
         <div class="grid2">
           <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
@@ -1245,7 +1231,6 @@ function openSheet(t) {
   };
   const grab = () => {
     f.amount = $('#f-amount').value.replace(/[^0-9.]/g, '');
-    if ($('#f-share')) f.share = $('#f-share').value.replace(/[^0-9.]/g, '');
     f.store = $('#f-store').value.trim(); f.item = $('#f-item').value.trim();
     { const v = $('#f-date').value; const d = parseDay(v); f.badDate = d === null; if (d) f.date = d; else if (!v.trim()) f.date = ''; } f.note = $('#f-note').value.trim(); f.account_id = $('#f-acct').value || null;
   };
@@ -1264,7 +1249,6 @@ function openSheet(t) {
     if (b.dataset.cat) { // tapping the chosen one again clears it
       const id = Number(b.dataset.cat); f.category_id = f.category_id === id ? null : id; f.tab = catById(f.category_id)?.tab || f.tab; return draw();
     }
-    if (b.dataset.split) { f.split = !f.split; draw(); if (f.split) setTimeout(() => $('#f-share')?.focus(), 30); return; }
     if (b.dataset.tripmore) { f.tripOpen = !f.tripOpen; return draw(); }
     if (b.dataset.trip) { const id = Number(b.dataset.trip) || null; f.trip_id = f.trip_id === id ? null : id; f.tripSet = true; f.tripOpen = false; return draw(); }
     if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
@@ -1280,15 +1264,9 @@ function openSheet(t) {
         if (f.badDate) return toast('Date should look like 11/3/2026');
         if (!f.date) return toast('Add a date');
         const payload = { account_id: f.account_id, date: f.date, store: f.store, item: f.item, amount, tab: f.tab, category_id: f.category_id, rating: f.rating, note: f.note };
-        if (f.split) {
-          const share = Math.round(parseFloat(f.share) * 100);
-          if (Number.isNaN(share)) return toast('Add how much was yours');
-          if (share > amount) return toast('Your share is more than the total');
-          payload.my_share = share;
-        } else payload.my_share = null;
         if (f.tripSet) payload.trip_id = f.trip_id || null; // only when picked, so dates keep doing it otherwise
         // the sheet closes right away and the row changes on the page; saving carries on in the background
-        if (t) { Object.assign(t, payload, { status: 'confirmed', paid: amount, amount: payload.my_share ?? amount }); if (f.tripSet) t.trip_set = 1; }
+        if (t) { Object.assign(t, payload, { status: 'confirmed', paid: amount, amount }); if (f.tripSet) t.trip_set = 1; }
         saveInBackground(async () => {
           let id = t?.id;
           if (isNew) id = (await api('/tx', { body: payload })).id;
