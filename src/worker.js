@@ -107,7 +107,8 @@ function fnv(str) {
 }
 
 async function aiGuess(env) {
-  const cats = [...(await categoryMap(env)).values()].sort((a, b) => a.tab.localeCompare(b.tab) || a.sort - b.sort);
+  const cats = [...(await categoryMap(env)).values()].filter((c) => c.tab !== 'income') // income categories are for money in only
+    .sort((a, b) => a.tab.localeCompare(b.tab) || a.sort - b.sort);
   if (!cats.length) return { guessed: 0, asked: 0, remaining: 0 };
   const notes = await guessNotes(env);
   const catSig = cats.map((c) => `${c.id}:${c.tab}:${c.name}`).join(',') + '|' + notes.join('|');
@@ -729,7 +730,7 @@ async function api(req, env, url) {
     const [cats, accts, txs, conn, last] = await Promise.all([
       env.DB.prepare('SELECT * FROM categories ORDER BY tab, sort, id').all(),
       env.DB.prepare('SELECT * FROM accounts ORDER BY org, name').all(),
-      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source,trip_id,trip_set,my_share,(SELECT -SUM(r.amount) FROM transactions r WHERE r.refund_of=transactions.id) refunded FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
+      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source,trip_id,trip_set,my_share,(SELECT -SUM(r.amount) FROM transactions r WHERE r.refund_of=transactions.id) refunded,(SELECT COUNT(*) FROM transactions r WHERE r.refund_of=transactions.id AND r.source='refund_manual') manual_refund FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
       getSetting(env, 'simplefin_url'),
       getSetting(env, 'last_sync'),
     ]);
@@ -747,7 +748,7 @@ async function api(req, env, url) {
     const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date FROM trips ORDER BY start_date DESC, id DESC').all()).results;
     const venmo = (await env.DB.prepare("SELECT gmail_id id, date, name, amount, note, tx_id FROM venmo WHERE dir='in' AND date>=date('now','-400 days') ORDER BY date DESC").all()).results;
     // money in (credits that aren't matched refunds); the app leaves out card payments and transfers
-    const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.raw, -t.amount amount, t.account_id, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
+    const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.raw, -t.amount amount, t.account_id, t.category_id, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
     return json({ incoming, categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
   }
 
@@ -774,7 +775,30 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
   if ((m = path.match(/^\/tx\/(\d+)$/)) && method === 'DELETE') {
-    await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(Number(m[1])).run();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM transactions WHERE refund_of=? AND source='refund_manual'").bind(Number(m[1])),
+      env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(Number(m[1])),
+    ]);
+    return json({ ok: true });
+  }
+  // --- refunded by hand: a refund row on the purchase, the same as one found in the bank ---
+  if ((m = path.match(/^\/tx\/(\d+)\/refund$/)) && method === 'POST') {
+    const id = Number(m[1]);
+    const old = (await env.DB.prepare("SELECT id FROM transactions WHERE refund_of=? AND source='refund_manual'").bind(id).all()).results.map((x) => x.id);
+    const stmts = [env.DB.prepare('UPDATE returns SET paid_manual=0 WHERE tx_id=?').bind(id)];
+    for (const rid of old) stmts.push(
+      env.DB.prepare('UPDATE returns SET refund_tx_id=NULL WHERE refund_tx_id=?').bind(rid),
+      env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(rid));
+    await env.DB.batch(stmts);
+    if (body.on) {
+      const t = await env.DB.prepare('SELECT t.*, t.amount + COALESCE((SELECT SUM(r.amount) FROM transactions r WHERE r.refund_of=t.id),0) left_ FROM transactions t WHERE t.id=? AND t.amount>0').bind(id).first();
+      if (!t) return bad('Not a purchase');
+      if (t.left_ > 0) {
+        const r = await env.DB.prepare("INSERT INTO transactions(account_id,date,store,raw,amount,status,source,refund_of) VALUES(?,date('now'),?,'Refund (marked by hand)',?,'ignored','refund_manual',?) RETURNING id")
+          .bind(t.account_id, t.store, -t.left_, id).first();
+        await env.DB.prepare('UPDATE returns SET refund_tx_id=? WHERE tx_id=? AND refund_tx_id IS NULL').bind(r.id, id).run();
+      }
+    }
     return json({ ok: true });
   }
   if (path === '/tx/bulk' && method === 'POST') {
@@ -856,12 +880,18 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-  // --- tab names: ids stay fixed, the label and hint shown for each are editable ---
+  // --- tabs: ids stay fixed; the label, hint and display settings for each are editable ---
   if ((m = path.match(/^\/tabs\/(\w+)$/)) && method === 'PATCH') {
-    if (!TABS.includes(m[1])) return bad('Unknown tab');
+    if (![...TABS, 'trips', 'income'].includes(m[1])) return bad('Unknown tab');
     const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
     const cur = tabs[m[1]] || {};
     for (const k of ['label', 'hint']) if (typeof body[k] === 'string') cur[k] = body[k].trim().slice(0, k === 'label' ? 24 : 80);
+    // hidden: off the bottom bar; focus: an area to spend less on; horizon: months each purchase is spread over
+    for (const k of ['hidden', 'focus']) if (body[k] != null) cur[k] = !!body[k];
+    if (body.horizon != null) {
+      if (![1, 3, 12].includes(Number(body.horizon))) return bad('Spread over is 1, 3 or 12 months');
+      cur.horizon = Number(body.horizon);
+    }
     if (!cur.label) delete cur.label;
     tabs[m[1]] = cur;
     await setSetting(env, 'tabs', JSON.stringify(tabs));
@@ -895,7 +925,7 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
   if (path === '/categories' && method === 'POST') {
-    if (!TABS.includes(body.tab) || !String(body.name || '').trim()) return bad('Need a tab and a name');
+    if (![...TABS, 'income'].includes(body.tab) || !String(body.name || '').trim()) return bad('Need a tab and a name');
     const r = await env.DB.prepare('INSERT INTO categories(tab,name,sort) VALUES(?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM categories WHERE tab=?)) RETURNING *')
       .bind(body.tab, body.name.trim().toLowerCase(), body.tab).first();
     return json(r);
