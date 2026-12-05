@@ -632,23 +632,23 @@ function viewHome() {
       <div class="stat"><span>${totalIn >= out ? 'kept' : 'over'}</span><b class="num ${totalIn >= out ? 'pos' : 'neg'}">${show(Math.abs(totalIn - out))}</b></div>
     </div>
     <div class="home-sec">
-      <div class="home-h"><h3>◎ focus areas</h3><span class="num">${show(tTotal)}</span></div>
+      <div class="home-h"><h3>focus areas</h3><span class="num">${show(tTotal)}</span></div>
       ${tRows.length ? `${delta(tTotal, tBefore) ? `<div class="home-sub">${delta(tTotal, tBefore)}${out ? ` · ${Math.round((tTotal / out) * 100)}% of out` : ''}</div>` : ''}
-        ${tRows.map((r) => `<div class="list fgroup">
-          <button class="trow fhead" data-act="view" data-v="${r.x.id}">
-            <span class="tname">${esc(r.x.label)}</span>
-            <span class="tdelta">${delta(r.now, r.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(r.now)}</b></span></button>
-          ${r.parts.length ? [...r.parts].sort((a, b) => b.now - a.now).map((q) => `<button class="trow fpart" ${q.act}>
+        ${tRows.map((r) => `<div class="fgroup">
+          <button class="ghead" data-act="view" data-v="${r.x.id}">
+            <span class="gname">${esc(r.x.label)}<span class="chev" aria-hidden="true">›</span></span>
+            <span class="gright">${delta(r.now, r.before, r.x.id === 'income', true)}<b class="num">${show(r.now)}</b></span></button>
+          <div class="list">${r.parts.length ? [...r.parts].sort((a, b) => b.now - a.now).map((q) => `<button class="trow fpart" ${q.act}>
             <span class="tname">${esc(q.name)}</span>
-            <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}
+            <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>
         </div>`).join('')}`
         : '<div class="empty">Pick the tabs to keep an eye on: settings → tabs &amp; categories → ◎ focus. They show up here with how this period compares to the last.</div>'}
     </div>
     <div class="home-sec">
-      <div class="home-h"><h3>out by tab</h3></div>
+      <div class="home-h"><h3>out by tab</h3><span class="num">${show(byTab.reduce((a, r) => a + r.v, 0))}</span></div>
       <div class="list">${byTab.map(({ x, label, v }) => `<button class="trow" data-act="view" data-v="${x.id}"><span class="tname">${esc(label)}</span><span></span><span class="tamt"><b class="num">${show(v)}</b></span></button>`).join('')}</div>
     </div>
-    <details class="home-sec inlist"><summary>money in · ${inRows.length} credit${inRows.length === 1 ? '' : 's'}</summary>
+    <details class="home-sec inlist"><summary><h3>money in</h3><span class="muted">${inRows.length} credit${inRows.length === 1 ? '' : 's'}</span></summary>
       <p class="home-note">Counts deposits like pay and money from others. Card payments, transfers between your accounts, and refunds matched to a purchase are left out.</p>
       ${inRows.length ? `<div class="list">${inRows.map((r) => `<div class="trow"><span class="tname">${esc(r.store || r.raw)}<small>${shortDate(r.date)}</small></span><span></span><span class="tamt"><b class="num">${show(amt(r))}</b></span></div>`).join('')}</div>` : '<div class="empty">Nothing came in this period.</div>'}
     </details>`;
