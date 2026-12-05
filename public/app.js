@@ -1007,8 +1007,8 @@ function viewSettings() {
     </div>
     <div class="section">
       <h3>Import from your bank</h3>
-      <p>The bank sync only reaches back 3 months. For older spending, download your transactions as a CSV from your bank's website and pick the file here. Purchases come in to review with guesses, money coming in is hidden, and anything already here is skipped, so overlapping dates are fine.</p>
-      <div style="margin-top:12px"><input type="file" id="bimp-file" accept=".csv,text/csv"></div>
+      <p>The bank sync only reaches back 3 months. For older spending, download your transactions as a CSV from your bank's website, or pick PDF statements (Chase card or checking; several at once is fine). Purchases come in to review with guesses, money coming in is hidden, and anything already here is skipped, so overlapping dates are fine.</p>
+      <div style="margin-top:12px"><input type="file" id="bimp-file" accept=".csv,text/csv,.pdf,application/pdf" multiple></div>
       <div id="bimp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
     </div>
     <div class="section">
@@ -1262,16 +1262,94 @@ function buildBankImport(text) {
   const negSpend = C.amount >= 0 && out.filter((r) => r.v < 0).length > out.filter((r) => r.v > 0).length;
   return { rows: out, negSpend, single: C.amount >= 0, skipped };
 }
-async function runBankImport(file) {
+// ---------- bank statements (PDF) ----------
+// Chase only offers CSVs for the last 2 years; older months come as PDF statements. The text is read in the
+// browser (pdf.js, loaded only when a PDF is picked), then rows like "12/05 SQ *BLUE BOTTLE 6.50" are taken
+// from it. The year comes from the statement period printed at the top.
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+async function pdfLines(file) {
+  const pdfjs = await import(PDFJS + 'pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const lines = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const items = (await (await doc.getPage(n)).getTextContent()).items.filter((i) => i.str.trim());
+    // group text pieces into lines by their height on the page, then read each line left to right
+    const rows = [];
+    for (const i of items) {
+      const y = i.transform[5], x = i.transform[4];
+      let r = rows.find((r) => Math.abs(r.y - y) < 2.5);
+      if (!r) rows.push((r = { y, parts: [] }));
+      r.parts.push({ x, s: i.str });
+    }
+    rows.sort((a, b) => b.y - a.y);
+    for (const r of rows) lines.push(r.parts.sort((a, b) => a.x - b.x).map((p) => p.s.trim()).join(' ').replace(/\s+/g, ' ').trim());
+  }
+  return lines;
+}
+const MONTH_N = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function parseStatement(lines) {
+  const text = lines.join('\n');
+  const yr = (y) => (y.length === 2 ? 2000 + Number(y) : Number(y));
+  const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  // statement period: cards say "Opening/Closing Date 12/04/22 - 01/03/23", checking says "December 15, 2022 through January 13, 2023"
+  let from, to;
+  let m = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s*-\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (m) { from = iso(yr(m[3]), m[1], m[2]); to = iso(yr(m[6]), m[4], m[5]); }
+  else if ((m = text.match(/([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})\s*(?:through|to|-)\s*([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})/))) {
+    from = iso(m[3], MONTH_N[m[1].toLowerCase()], m[2]); to = iso(m[6], MONTH_N[m[4].toLowerCase()], m[5]);
+  }
+  if (!from || !to || /NaN|undefined/.test(from + to) || from > to) return { error: "Couldn't find the statement dates in that PDF." };
+  const fy = Number(from.slice(0, 4)), ty = Number(to.slice(0, 4)), fm = Number(from.slice(5, 7));
+  const money = '-?\\$?\\(?[\\d,]+\\.\\d{2}\\)?';
+  const re = new RegExp(`^(\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))?\\s+(.+?)\\s+(${money})(?:\\s+(${money}))?$`);
+  const num = (s) => { const neg = /^-|\(/.test(s); const v = Math.round(parseFloat(s.replace(/[^\d.]/g, '')) * 100); return neg ? -v : v; };
+  const lo = new Date(Date.parse(from) - 7 * 864e5).toISOString().slice(0, 10), hi = new Date(Date.parse(to) + 7 * 864e5).toISOString().slice(0, 10);
+  const out = []; let twoCols = 0;
+  for (const line of lines) {
+    const r = line.match(re);
+    if (!r) continue;
+    const mo = Number(r[1]), d = Number(r[2]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) continue;
+    // a statement crossing new year: months from the opening month on belong to the opening year
+    const y = r[3] ? yr(r[3]) : fy === ty ? fy : mo >= fm ? fy : ty;
+    const date = iso(y, mo, d);
+    if (date < lo || date > hi) continue;
+    const raw = r[4].replace(/\s+\d{1,2}\/\d{1,2}\s*$/, '').trim();
+    if (/^(total|balance|beginning|ending|previous|new balance)/i.test(raw)) continue;
+    if (r[6]) twoCols++;
+    out.push({ date, raw, v: num(r[5]) });
+  }
+  if (!out.length) return { error: 'No transactions found in that PDF.' };
+  // checking statements list amount and running balance, with money out negative; card statements list purchases as positive
+  const checking = twoCols > out.length / 2 || /checking/i.test(text) && !/opening\/closing date/i.test(text);
+  return { rows: out, negSpend: checking, single: true, skipped: 0, from, to };
+}
+async function runBankImport(files) {
   const prev = $('#bimp-preview');
-  const res = buildBankImport(await file.text());
+  let res;
+  const pdfs = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  if (pdfs.length) {
+    // statements: each one knows whether purchases are + or -, so rows are put in "spending is positive" form here
+    prev.textContent = `Reading ${pdfs.length} statement${pdfs.length === 1 ? '' : 's'}…`;
+    const rows = [], bad = [];
+    for (const f of pdfs) {
+      try {
+        const r = parseStatement(await pdfLines(f));
+        if (r.error) bad.push(`${f.name}: ${r.error}`);
+        else rows.push(...r.rows.map((x) => ({ ...x, v: r.negSpend ? -x.v : x.v })));
+      } catch (e) { bad.push(`${f.name}: couldn't read it (${e.message})`); }
+    }
+    if (!rows.length) { prev.innerHTML = esc(bad.join(' · ') || 'No transactions found.'); return; }
+    res = { rows, negSpend: false, single: true, skipped: 0, notes: bad };
+  } else res = buildBankImport(await files[0].text());
   if (res.error) { prev.textContent = res.error; return; }
   let flip = res.negSpend;
   const show = () => {
     const rows = res.rows.map((r) => ({ date: r.date, raw: r.raw, amount: flip ? -r.v : r.v }));
     const buys = rows.filter((r) => r.amount > 0), dates = rows.map((r) => r.date).sort();
     const sample = buys.slice(0, 3).map((r) => `${esc(r.raw)} ${money(r.amount, false)}`).join(' · ');
-    prev.innerHTML = `Found <b>${buys.length}</b> purchases (${money(buys.reduce((a, r) => a + r.amount, 0), false)}) from ${dates[0]} to ${dates[dates.length - 1]}${rows.length - buys.length ? `, plus ${rows.length - buys.length} money in (hidden)` : ''}${res.skipped ? `, skipping ${res.skipped} other rows` : ''}.
+    prev.innerHTML = `Found <b>${buys.length}</b> purchases (${money(buys.reduce((a, r) => a + r.amount, 0), false)}) from ${dates[0]} to ${dates[dates.length - 1]}${rows.length - buys.length ? `, plus ${rows.length - buys.length} money in (hidden)` : ''}${res.skipped ? `, skipping ${res.skipped} other rows` : ''}.${res.notes?.length ? `<br>${esc(res.notes.join(' · '))}` : ''}
       ${sample ? `<br>For example: ${sample}` : ''}
       ${res.single ? `<br><label style="display:inline-flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="bimp-flip" ${flip ? '' : 'checked'}> purchases are positive in this file</label>` : ''}
       <div style="margin-top:10px"><button class="btn small" id="bimp-go">Import</button></div>`;
@@ -1452,7 +1530,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
   if (e.target.id === 'imp-tab') fillImportCats();
   if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
-  if (e.target.id === 'bimp-file' && e.target.files[0]) runBankImport(e.target.files[0]);
+  if (e.target.id === 'bimp-file' && e.target.files[0]) runBankImport([...e.target.files]);
   if (e.target.dataset.act === 'renametab') {
     const { tab, f } = e.target.dataset; const v = e.target.value.trim();
     if (f === 'label' && !v) { e.target.value = tabMeta(tab).label; return; }

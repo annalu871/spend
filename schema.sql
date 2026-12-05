@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 CREATE INDEX IF NOT EXISTS tx_date ON transactions(date);
 CREATE INDEX IF NOT EXISTS tx_status ON transactions(status);
+CREATE INDEX IF NOT EXISTS tx_refund_of ON transactions(refund_of);
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY, name TEXT, org TEXT, balance INTEGER, balance_date TEXT
 );
