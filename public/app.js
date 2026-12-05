@@ -12,7 +12,6 @@ const TABS = [
     ic: svg('<path d="M12 20v-7"/><path d="M12 13c-.5-3.5-3-5.5-6.5-5 .3 3.4 2.8 5.3 6.5 5z"/><path d="M12 11c.4-3.6 3-6 6.8-5.6-.3 3.7-3 5.8-6.8 5.6z"/><path d="M7 20.5c3-1 7-1 10 0"/>') },
 ];
 const HOME_IC = svg('<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9.5h12V10"/><path d="M10 19.5v-5h4v5"/>');
-const HORIZONS = [[1, '1 month'], [3, '3 months'], [12, '1 year']];
 // trips sits with the tabs in the bar and in settings, but has no categories and its own view
 const TRIPS_TAB = { id: 'trips', label: 'trips', hint: 'travel, counted once' };
 // income: money coming in, sorted into its own categories; no ratings or trips
@@ -23,8 +22,8 @@ const tabMeta = (id) => ALL_TABS.find((x) => x.id === id);
 const TAB_DEFAULTS = Object.fromEntries(ALL_TABS.map((t) => [t.id, { label: t.label, hint: t.hint }]));
 // per-tab settings: hidden = off the bottom bar (still counted on home); focus = an area to spend less on
 const tabCfg = (id) => S.data?.tabs?.[id] || {};
-const tabHidden = (id) => !!tabCfg(id).hidden;
-const tabFocus = (id) => !!tabCfg(id).focus;
+// focus: on the bottom bar and in focus areas on home; any other tab sits in the ☰ menu
+const tabFocus = (id) => { const c = tabCfg(id); return c.focus != null ? !!c.focus : !c.hidden; };
 // custom tab names saved in settings; an empty or missing label falls back to the default
 const applyTabNames = (names = {}) => ALL_TABS.forEach((t) => {
   const n = names[t.id] || {};
@@ -113,26 +112,17 @@ function inPeriod(d) {
   const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)) - 1;
   return S.mode === 'year' ? y === S.y : y === S.y && m === S.m;
 }
-// Purchases in a tab with a longer horizon are spread evenly over that many months, starting with the
-// month bought (trip purchases follow the trips tab); amt(t) is the part that falls in the period on screen.
-const horizonOf = (t) => { const h = Number(tabCfg(onTrip(t) ? 'trips' : t.tab).horizon); return h > 1 ? h : 1; };
+// amtIn(t, ...) is the purchase's amount if it falls in that period, else 0; amt(t) uses the period on screen
 const mIdx = (d) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7)) - 1;
 function amtIn(t, mode, y, m) {
-  const h = horizonOf(t);
   if (mode === 'all') return t.amount;
-  if (h === 1) { const k = mIdx(t.date); return (mode === 'year' ? Math.floor(k / 12) === y : k === y * 12 + m) ? t.amount : 0; }
-  const m0 = mIdx(t.date), base = Math.trunc(t.amount / h), last = t.amount - base * (h - 1);
-  const part = (k) => (k < m0 || k >= m0 + h ? 0 : k === m0 + h - 1 ? last : base);
-  if (mode === 'month') return part(y * 12 + m);
-  let sum = 0; for (let k = y * 12; k < y * 12 + 12; k++) sum += part(k); return sum;
+  const k = mIdx(t.date);
+  return (mode === 'year' ? Math.floor(k / 12) === y : k === y * 12 + m) ? t.amount : 0;
 }
 const amt = (t) => amtIn(t, S.mode, S.y, S.m);
 const inView = (t) => amt(t) !== 0 || (t.amount === 0 && inPeriod(t.date));
 // the period before the one on screen, for comparisons
 const prevPeriod = () => (S.mode === 'year' ? { y: S.y - 1, m: S.m, label: String(S.y - 1) } : S.mode === 'month' ? { y: S.m ? S.y : S.y - 1, m: S.m ? S.m - 1 : 11, label: MONTHS[S.m ? S.m - 1 : 11] } : null);
-// views whose rows and totals count the spread-out share rather than the whole purchase
-const amortView = () => S.view === 'all' || S.view === 'home' || S.view === 'income' || TABS.some((x) => x.id === S.view);
-const rowAmt = (t) => (amortView() ? amt(t) : t.amount);
 const hiddenCat = () => false; // hiding is per tab now
 // a purchase on a trip counts toward the trip only, not its category or tab, so it isn't counted twice
 const onTrip = (t) => !!(t.trip_id && tripById(t.trip_id));
@@ -415,6 +405,31 @@ function viewTrips() {
     ${list.length ? `<div class="list">${list.map((t) => rowHtml(t, true)).join('')}</div>`
       : '<div class="empty">Nothing on this trip yet. Purchases in its dates show up here; to add a flight or hotel booked earlier, open it and pick this trip.</div>'}`;
 }
+// money in: just its category
+function openIncomeSheet(r) {
+  const root = $('#sheet-root');
+  const cs = catsFor('income');
+  root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="grab"></div>
+    <h2>${esc(r.store || r.raw || 'Deposit')}</h2>
+    <div class="sub">${shortDate(r.date)} · ${show(r.amount)}</div>
+    ${cs.length ? `<div class="cg"><div class="cg-h">category</div><div class="seg">
+      <button type="button" data-cat="" class="${catById(r.category_id) ? '' : 'on'}">none</button>
+      ${cs.map((c) => `<button type="button" data-cat="${c.id}" class="${r.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div></div>`
+      : '<div class="empty">Add a category with “+ category” first.</div>'}
+  </div></div>`;
+  const close = () => { root.innerHTML = ''; root.onclick = null; };
+  root.onclick = async (e) => {
+    const b = e.target.closest('button, .scrim');
+    if (!b) return;
+    if (b.classList.contains('scrim') && e.target !== b) return;
+    if (b.dataset.act === 'close') return close();
+    if (b.dataset.cat == null) return;
+    const id = Number(b.dataset.cat) || null;
+    try { await api('/tx/' + r.id, { method: 'PATCH', body: { category_id: id } }); r.category_id = id; close(); render(); }
+    catch (err) { toast(err.message); }
+  };
+}
 function openTripSheet(tr) {
   const root = $('#sheet-root');
   root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
@@ -458,7 +473,7 @@ function openTripSheet(tr) {
 }
 
 // trips shows in the menu only while it's hidden from the bar
-const inMenu = (v) => MENU_VIEWS.includes(v) && (v !== 'trips' || tabHidden('trips'));
+const inMenu = (v) => (ALL_TABS.some((t) => t.id === v) ? !tabFocus(v) : MENU_VIEWS.includes(v));
 // ---------- views ----------
 function render() {
   if (!S.data) return;
@@ -470,13 +485,13 @@ function render() {
     ${S.view === 'settings' || S.view === 'returns' || S.view === 'income' || (S.view === 'trips' && !(S.trip && tripById(S.trip))) ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
     <nav class="tabs"><div class="in">
       <button data-act="view" data-v="home" class="${S.view === 'home' ? 'on' : ''}"><span class="ic">${HOME_IC}</span>home</button>
-      ${ALL_TABS.filter((t) => !tabHidden(t.id) || S.view === t.id).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${tabFocus(t.id) ? '<span class="fdot" aria-label="focus"></span>' : ''}${esc(t.label)}</button>`).join('')}
-      <button data-act="menu" class="${inMenu(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${inMenu(S.view) ? esc(MENU_LABELS[S.view]) : 'more'}${pending.length + openReturns ? `<span class="badge">${pending.length + openReturns}</span>` : ''}</button>
+      ${ALL_TABS.filter((t) => tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
+      <button data-act="menu" class="${inMenu(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${inMenu(S.view) ? esc(MENU_LABELS[S.view] && !ALL_TABS.some((t) => t.id === S.view) ? MENU_LABELS[S.view] : tabMeta(S.view).label) : 'more'}${pending.length + openReturns ? `<span class="badge">${pending.length + openReturns}</span>` : ''}</button>
     </div></nav>
     ${S.menu ? `<div class="menu-scrim" data-act="menuclose"></div><div class="menupop" role="menu">
       <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="cnt">${pending.length}</span>` : ''}</button>
       <button data-act="view" data-v="all" class="${S.view === 'all' ? 'on' : ''}"><span class="ic">≡</span>all purchases</button>
-      ${tabHidden('trips') ? `<button data-act="view" data-v="trips" class="${S.view === 'trips' ? 'on' : ''}"><span class="ic">${TRIP_IC}</span>${esc(TRIPS_TAB.label)}</button>` : ''}
+      ${ALL_TABS.filter((t) => !tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
       <button data-act="view" data-v="returns" class="${S.view === 'returns' ? 'on' : ''}"><span class="ic">↩︎</span>returns${openReturns ? `<span class="cnt">${openReturns}</span>` : ''}</button>
       <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
     </div>` : ''}`;
@@ -541,11 +556,11 @@ function viewIncome() {
   for (const t of all) { const k = catById(t.category_id) ? t.category_id : null; byCat.set(k, (byCat.get(k) || 0) + amt(t)); }
   const list = S.cat == null ? all : all.filter((t) => (S.cat === 'none' ? !catById(t.category_id) : t.category_id === S.cat));
   const cs = catsFor('income');
-  const row = (t) => { const part = rowAmt(t); return `<div class="row inc">
+  const row = (t) => `<button class="row" data-act="openinc" data-id="${t.id}">
     <span class="d num">${shortDate(t.date)}</span>
-    <span class="main"><div class="store">${esc(t.store || t.raw || '—')}</div><div class="sub">${part !== t.amount ? esc(`÷${horizonOf(t)} of ${show(t.amount)}`) : ''}
-      <select class="incsel" data-act="inccat" data-id="${t.id}" aria-label="Category for ${esc(t.store || t.raw)}"><option value="">no category</option>${cs.map((c) => `<option value="${c.id}" ${t.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div></span>
-    <span class="right"><span class="amount num pos">${show(part)}</span></span></div>`; };
+    <span class="main"><div class="store">${esc(t.store || t.raw || '—')}</div><div class="sub">${catById(t.category_id) ? esc(catById(t.category_id).name) : ''}</div></span>
+    <span class="right"><span class="amount num">${show(t.amount)}</span><span class="rate ghost" aria-hidden="true"></span></span>
+  </button>`;
   return `
     <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
     ${periodBar()}
@@ -599,16 +614,16 @@ function viewHome() {
     <div class="home-sec">
       <div class="home-h"><h3>◎ focus areas</h3><span class="num">${show(tTotal)}</span></div>
       ${tRows.length ? `${delta(tTotal, tBefore) ? `<div class="home-sub">${delta(tTotal, tBefore)}${out ? ` · ${Math.round((tTotal / out) * 100)}% of out` : ''}</div>` : ''}
-        ${tRows.map((r) => { const h = Number(tabCfg(r.x.id).horizon) || 1; return `<div class="list fgroup">
+        ${tRows.map((r) => `<div class="list fgroup">
           <button class="trow fhead" data-act="view" data-v="${r.x.id}">
-            <span class="tname">${esc(r.x.label)}${h > 1 ? `<small>spread over ${esc(HORIZONS.find((z) => z[0] === h)?.[1] || h + ' months')}</small>` : ''}</span><span></span>
+            <span class="tname">${esc(r.x.label)}</span><span></span>
             <span class="tamt"><b class="num">${show(r.now)}</b>${delta(r.now, r.before, r.x.id === 'income')}</span></button>
           ${r.parts.length ? [...r.parts].sort((a, b) => b.now - a.now).map((q) => `<button class="trow fpart" ${q.act}>
             <span class="tname">${esc(q.name)}</span>
             <span class="tbar"><i style="width:${Math.round((q.now / max) * 100)}%"></i></span>
             <span class="tamt"><b class="num">${show(q.now)}</b>${delta(q.now, q.before, r.x.id === 'income')}</span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}
-        </div>`; }).join('')}`
-        : '<div class="empty">Pick the tabs you want to spend less on: settings → tabs &amp; categories → ◎ focus. They show up here with how this period compares to the last.</div>'}
+        </div>`).join('')}`
+        : '<div class="empty">Pick the tabs to keep an eye on: settings → tabs &amp; categories → ◎ focus. They show up here with how this period compares to the last.</div>'}
     </div>
     <div class="home-sec">
       <div class="home-h"><h3>out by tab</h3></div>
@@ -787,7 +802,7 @@ function grouped(list, showTab = false) {
     groups.get(k).push(t);
   }
   return [...groups].map(([k, rows]) => {
-    const sum = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + rowAmt(t), 0);
+    const sum = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
     return `<div class="month-h"><span>${MONTHS[Number(k.slice(5)) - 1]} ${k.slice(0, 4)}</span><span class="num">${sum ? show(sum) : ''}</span></div>
       <div class="list">${rows.map((t) => rowHtml(t, showTab)).join('')}</div>`;
   }).join('');
@@ -850,7 +865,6 @@ function rowHtml(t, showTab) {
     t.refunded ? `refunded ${money2(t.refunded)}${t.refunded >= t.paid ? '' : ` of ${money2(t.paid)}`}` : '',
     t.my_share != null ? `split · paid ${money2(t.paid)} · ${back >= owed ? 'paid back ✓' : `${money2(back)} of ${money2(owed)} back`}` : '',
     t.note].filter(Boolean).join(' · ');
-  const part = rowAmt(t), spread = part !== t.amount ? `÷${horizonOf(t)} of ${show(t.amount)}` : '';
   const picked = S.sel?.has(t.id);
   const right = S.sel
     ? `<span class="pick ${picked ? 'on' : ''}" aria-hidden="true">${picked ? '✓' : ''}</span>`
@@ -861,8 +875,8 @@ function rowHtml(t, showTab) {
   const onT = S.view !== 'trips' && onTrip(t);
   return `<button class="row ${pending ? 'pending' : ''} ${picked ? 'picked' : ''} ${meh ? 'meh' : ''} ${onT ? 'ontrip' : ''} ${S.focus === t.id ? 'kfocus' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
     <span class="d num">${shortDate(t.date)}</span>
-    <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc([spread, sub].filter(Boolean).join(' · '))}</div></span>
-    <span class="right"><span class="amount num">${show(part)}</span>${right}</span>
+    <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc(sub)}</div></span>
+    <span class="right"><span class="amount num">${show(t.amount)}</span>${right}</span>
   </button>`;
 }
 
@@ -895,15 +909,13 @@ function viewSettings() {
     <div class="section">
       <h3>Tabs &amp; categories</h3>
       <p>Rename each tab and the short description under its total.<br>
-      <b>Hide</b> takes a tab off the bottom bar (its spending still counts on home and in all purchases; a hidden trips tab moves to the ☰ menu). <b>◎ Focus</b> marks a tab you want to spend less on: it gets its own row on home with how it compares to the last period, and a worth-it total. <b>Spread over</b> splits each purchase in the tab evenly across 1, 3 or 12 months from when you bought it, so a yearly bill counts 1/12 a month.<br>
+      <b>◎ Focus</b> marks a tab you want to keep an eye on: it gets a spot on the bottom bar, its own breakdown on home with how it compares to the last period, and a worth-it total. Tabs without it are in the ☰ menu; their spending still counts everywhere.<br>
       For each category: ↑ ↓ to reorder its chips, move it to another tab, or remove it (its purchases stay, uncategorized). Trips has no categories: purchases go on a trip by its dates, and count there instead of in their own tab.</p>
       ${ALL_TABS.map((t) => `<div class="tabedit">
           <input class="input" value="${esc(t.label)}" data-act="renametab" data-tab="${t.id}" data-f="label" maxlength="24" aria-label="Tab name">
           <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description"></div>
         <div class="catopts tabopts">
-          <button class="opt ${tabHidden(t.id) ? 'on' : ''}" data-act="tabhide" data-tab="${t.id}" aria-pressed="${tabHidden(t.id)}">${tabHidden(t.id) ? 'hidden' : 'hide'}</button>
           <button class="opt ${tabFocus(t.id) ? 'on tgt' : ''}" data-act="tabfocus" data-tab="${t.id}" aria-pressed="${tabFocus(t.id)}">◎ focus</button>
-          <label class="opt sel">spread over <select data-act="tabhorizon" data-tab="${t.id}" aria-label="Spread ${esc(t.label)} purchases over">${HORIZONS.map(([v, l]) => `<option value="${v}" ${(Number(tabCfg(t.id).horizon) || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         ${t.id === 'trips' ? '' : catsFor(t.id).map((c, i, arr) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
           <button class="mv" data-act="catup" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(c.name)} up">↑</button>
@@ -1224,6 +1236,7 @@ document.addEventListener('click', async (e) => {
       catch (err) { toast(err.message); await load(); }
       return;
     }
+    if (a === 'openinc') { const r = incomeRows().find((x) => x.id === Number(el.dataset.id)); if (r) openIncomeSheet(r); return; }
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
     if (a === 'menu') { S.menu = !S.menu; render(); }
     else if (a === 'menuclose') { S.menu = false; render(); }
@@ -1301,12 +1314,12 @@ document.addEventListener('click', async (e) => {
       $(`[data-act=${a}][data-id="${c.id}"]`)?.focus();
       await api('/categories/order', { method: 'PUT', body: { ids } });
     }
-    else if (a === 'tabhide' || a === 'tabfocus') {
-      const tab = el.dataset.tab, f = a === 'tabhide' ? 'hidden' : 'focus', v = !tabCfg(tab)[f];
-      S.data.tabs = { ...S.data.tabs, [tab]: { ...tabCfg(tab), [f]: v } };
+    else if (a === 'tabfocus') {
+      const tab = el.dataset.tab, v = !tabFocus(tab);
+      S.data.tabs = { ...S.data.tabs, [tab]: { ...tabCfg(tab), focus: v, hidden: !v } };
       render(); if (S.view === 'settings') fillImportCats();
-      $(`[data-act=${a}][data-tab="${tab}"]`)?.focus();
-      await api('/tabs/' + tab, { method: 'PATCH', body: { [f]: v } });
+      $(`[data-act=tabfocus][data-tab="${tab}"]`)?.focus();
+      await api('/tabs/' + tab, { method: 'PATCH', body: { focus: v, hidden: !v } });
     }
     else if (a === 'delcat') {
       const c = catById(Number(el.dataset.id));
@@ -1377,16 +1390,8 @@ document.addEventListener('change', async (e) => {
       if (f === 'label') render();
     } catch (err) { toast(err.message); }
   }
-  if (e.target.dataset.act === 'inccat') {
-    const row = (S.data.incoming || []).find((x) => x.id === Number(e.target.dataset.id)); const cid = e.target.value ? Number(e.target.value) : null;
-    try { await api('/tx/' + row.id, { method: 'PATCH', body: { category_id: cid } }); row.category_id = cid; render(); }
-    catch (err) { toast(err.message); }
-  }
-  if (e.target.dataset.act === 'tabhorizon') {
-    const tab = e.target.dataset.tab, horizon = Number(e.target.value);
-    try { await api('/tabs/' + tab, { method: 'PATCH', body: { horizon } }); S.data.tabs = { ...S.data.tabs, [tab]: { ...tabCfg(tab), horizon } }; toast('Saved'); }
-    catch (err) { toast(err.message); e.target.value = String(Number(tabCfg(tab).horizon) || 1); }
-  }
+
+
   if (e.target.dataset.act === 'cattab') {
     const c = catById(Number(e.target.dataset.id)); const tab = e.target.value;
     try {

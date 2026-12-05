@@ -886,12 +886,9 @@ async function api(req, env, url) {
     const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
     const cur = tabs[m[1]] || {};
     for (const k of ['label', 'hint']) if (typeof body[k] === 'string') cur[k] = body[k].trim().slice(0, k === 'label' ? 24 : 80);
-    // hidden: off the bottom bar; focus: an area to spend less on; horizon: months each purchase is spread over
+    // focus: on the bottom bar and in focus areas on home (hidden is kept as its opposite)
     for (const k of ['hidden', 'focus']) if (body[k] != null) cur[k] = !!body[k];
-    if (body.horizon != null) {
-      if (![1, 3, 12].includes(Number(body.horizon))) return bad('Spread over is 1, 3 or 12 months');
-      cur.horizon = Number(body.horizon);
-    }
+    delete cur.horizon;
     if (!cur.label) delete cur.label;
     tabs[m[1]] = cur;
     await setSetting(env, 'tabs', JSON.stringify(tabs));
