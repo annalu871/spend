@@ -459,3 +459,14 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .sheet .ret-togs { flex-wrap: wrap; margin: 12px 0 0; }
 .sheet .more .grid2 { margin-top: 2px; }
 .sheet .actions { margin-top: 18px; }
+
+/* categories on a tab are subtabs, not filter chips: an underlined bar */
+.chips.subtabs { gap: 2px; padding: 0; margin: 2px 0 16px; border-bottom: 1px solid var(--line); align-items: stretch; }
+.subtabs .chip { flex-direction: column; align-items: flex-start; gap: 1px; background: none; border: 0; border-radius: 0;
+  padding: 6px 10px 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); font-size: 14px; }
+.subtabs .chip:first-child { padding-left: 2px; }
+.subtabs .chip .amt { font-size: 11px; color: var(--faint); }
+.subtabs .chip:hover { color: var(--ink); }
+.subtabs .chip.on { background: none; color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.subtabs .chip.on .amt { color: var(--muted); font-weight: 400; }
+.subtabs .chip.add { border-style: none; border-bottom: 2px solid transparent; color: var(--faint); justify-content: center; padding: 6px 10px 8px; font-size: 16px; }

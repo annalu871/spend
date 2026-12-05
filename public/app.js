@@ -540,6 +540,9 @@ function render() {
     </div>` : ''}`;
   const sa = $('[data-act=selall]');
   if (sa) { const ids = visibleIds(); sa.textContent = ids.length && ids.every((id) => S.sel.has(id)) ? 'none' : 'all'; }
+  // keep the picked subtab in view when the bar scrolls sideways
+  const on = $('.subtabs .chip.on'), bar = on?.parentElement;
+  if (on && (on.offsetLeft < bar.scrollLeft || on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = on.offsetLeft - 16;
 }
 
 function periodBar() {
@@ -681,11 +684,11 @@ function viewTab(tab) {
     <div class="summary">
       <div class="total num">${show(total)}<small>${esc(meta.hint)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}${hiddenAmt ? ` · ${show(hiddenAmt)} hidden` : ''}${tripAmt ? ` · ${show(tripAmt)} on trips` : ''}</small></div>
     </div>
-    <div class="chips">
-      <button class="chip ${S.cat == null ? 'on' : ''}" data-act="cat" data-c="">all</button>
-      ${catsFor(tab).map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${show(byCat.get(c.id) || 0)}</span></button>`).join('')}
-      ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
-      <button class="chip add" data-act="addcat" data-tab="${tab}">+ category</button>
+    <div class="chips subtabs" role="tablist" aria-label="Categories">
+      <button class="chip ${S.cat == null ? 'on' : ''}" role="tab" aria-selected="${S.cat == null}" data-act="cat" data-c="">all<span class="amt num">${show(total)}</span></button>
+      ${catsFor(tab).map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" role="tab" aria-selected="${S.cat === c.id}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${show(byCat.get(c.id) || 0)}</span></button>`).join('')}
+      ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" role="tab" aria-selected="${S.cat === 'none'}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
+      <button class="chip add" data-act="addcat" data-tab="${tab}" aria-label="New category">+</button>
     </div>
     ${insightsBox(tab)}
     ${list.length ? sortBar() : ''}
@@ -721,11 +724,11 @@ function viewIncome() {
     <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
     ${periodBar()}
     <div class="summary"><div class="total num">${show(total)}<small>${esc(meta.hint)}${meta.hint ? ' · ' : ''}${all.length} deposit${all.length === 1 ? '' : 's'}</small></div></div>
-    <div class="chips">
-      <button class="chip ${S.cat == null ? 'on' : ''}" data-act="cat" data-c="">all</button>
-      ${cs.map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${show(byCat.get(c.id) || 0)}</span></button>`).join('')}
-      ${byCat.has(null) && cs.length ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
-      <button class="chip add" data-act="addcat" data-tab="income">+ category</button>
+    <div class="chips subtabs" role="tablist" aria-label="Categories">
+      <button class="chip ${S.cat == null ? 'on' : ''}" role="tab" aria-selected="${S.cat == null}" data-act="cat" data-c="">all<span class="amt num">${show(total)}</span></button>
+      ${cs.map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" role="tab" aria-selected="${S.cat === c.id}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${show(byCat.get(c.id) || 0)}</span></button>`).join('')}
+      ${byCat.has(null) && cs.length ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" role="tab" aria-selected="${S.cat === 'none'}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
+      <button class="chip add" data-act="addcat" data-tab="income" aria-label="New category">+</button>
     </div>
     ${list.length ? `<div class="list">${[...list].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(row).join('')}</div>`
       : `<div class="empty">Nothing came in for ${periodLabel()}.<br>Deposits from your bank show up here. Card payments and moves between your own accounts are left out.</div>`}`;
