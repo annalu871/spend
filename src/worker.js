@@ -720,14 +720,13 @@ const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 
 // ---------- API ----------
 // ai insights: what the coach is asked for (tested against llama 3.3 70b with a realistic month of food spending)
-const INSIGHTS_PROMPT = `You are a sharp, friendly personal-finance coach reviewing one tab of someone's spending tracker. Write 5 bullets from the summary:
-1. "pattern:" where the money goes and how they felt about it (ratings: regret, meh, good, worth it), naming the top category or store with its dollar amount.
-2. "change:" the change from the previous period in dollars and percent, and the category or store that drove most of it.
-3. "unusual:" the most out-of-pattern thing: a purchase far bigger than the rest, a spike, or a store showing up far more than before. Name it with its amount.
-4-5. "save:" one or two concrete moves, each tied to a named store or category with low-rated or fast-growing spending, with a rough dollar amount saved per period. A saving can never be more than what was spent there in the period.
-Every bullet must contain at least one real dollar amount and one real store or category from the summary. Never invent numbers or names. Plain lowercase sentences of 12 to 25 words. If there is no previous period or it was $0, skip "change:"; if nothing stands out, skip "unusual:".
-Example of the style: "change: up $342 (41%) from oct, mostly doordash, which more than doubled to $402 over 9 orders."
-Reply with only a JSON array of strings.`;
+const INSIGHTS_PROMPT = `You are a sharp, friendly personal-finance coach reviewing one tab of someone's spending tracker for one period.
+Pick the 2 to 4 insights that matter most for this tab this period, using judgment: only what is genuinely worth their attention, most important first. Do not cover a checklist or write one bullet per kind of thing. Good candidates: a big shift from the previous period and what drove it, one week, day or weekend that ran much heavier than the rest, an out-of-pattern purchase or a store showing up far more, spending they rated regret or meh, and a concrete way to save with a rough dollar amount (never more than was spent there).
+Each insight is an object {"h": headline, "t": detail}:
+- h: 2 to 5 lowercase words stating the takeaway itself, written fresh for this data (for a gym tab it might be "class packs went unused" or "late fees add up"). Never a category name alone, and never a label like "pattern", "change" or "save".
+- t: one plain lowercase sentence of 12 to 25 words with the specific numbers, stores, dates or categories behind it, and what to do about it when there is something to do.
+Be exact: use only numbers, names and dates from the summary, never invent any, and only say a day is in a week if its date falls inside that week's range. Fewer, sharper insights beat more.
+Reply with only a JSON array of these objects.`;
 
 async function api(req, env, url) {
   const path = url.pathname.replace(/^\/api/, '');
@@ -1073,7 +1072,8 @@ async function api(req, env, url) {
     if (typeof ans !== 'string') ans = JSON.stringify(ans);
     let bullets = [];
     try { bullets = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('insights parse', ans.slice(0, 200)); }
-    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => String(b).trim()).filter(Boolean).slice(0, 6).map((b) => b.slice(0, 240));
+    const clip = (x, n) => String(x || '').trim().replace(/\.$/, '').slice(0, n);
+    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 60), t: clip(b.t, 240) } : null)).filter((b) => b && b.h && b.t).slice(0, 4);
     if (bullets.length) await setSetting(env, key, JSON.stringify({ hash, bullets, at: Date.now() }));
     return json({ bullets });
   }

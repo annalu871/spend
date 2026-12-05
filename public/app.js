@@ -575,6 +575,18 @@ function insightSummary(tab) {
   for (const t of before) { const v = stores.get((t.store || t.raw || '?').toLowerCase()); if (v) v.b += prevAmt(t); }
   const rep = [...stores.values()].filter((v) => v.c >= 3).sort((a, b) => b.a - a.a).slice(0, 6);
   if (rep.length) L.push(`Repeat stores: ${rep.map((v) => `${v.n} ${v.c}x ${usd(v.a)}${P ? ` (before ${usd(v.b)})` : ''}`).join('; ')}.`);
+  const byKey = (f) => { const m = new Map(); for (const t of now) { const k = f(t); const v = m.get(k) || { a: 0, c: 0, items: [] }; v.a += amt(t); v.c++; v.items.push(t); m.set(k, v); } return m; };
+  if (S.mode === 'month') {
+    const wk = byKey((t) => Math.min(4, Math.floor((Number(t.date.slice(8, 10)) - 1) / 7)));
+    L.push(`By week: ${[0, 1, 2, 3, 4].filter((w) => w < 4 || wk.has(4)).map((w) => `${MONTHS[S.m].toLowerCase()} ${w * 7 + 1}-${w === 4 ? 'end' : w * 7 + 7} ${usd(wk.get(w)?.a || 0)} (${wk.get(w)?.c || 0})`).join('; ')}.`);
+  } else if (S.mode === 'year') {
+    const mo = byKey((t) => Number(t.date.slice(5, 7)) - 1);
+    L.push(`By month: ${[...mo].sort((a, b) => a[0] - b[0]).map(([m, v]) => `${MONTHS[m]} ${usd(v.a)} (${v.c})`).join('; ')}.`);
+  }
+  const days = [...byKey((t) => t.date)].sort((a, b) => b[1].a - a[1].a).slice(0, 4).filter(([, v]) => v.a > 0);
+  if (days.length) L.push(`Biggest days: ${days.map(([d, v]) => `${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(d + 'T12:00').getDay()]} ${shortDate(d)} ${usd(v.a)} (${v.items.slice(0, 3).map((t) => t.item || t.store || t.raw).join(', ')})`).join('; ')}.`);
+  const wkend = now.filter((t) => [0, 6].includes(new Date(t.date + 'T12:00').getDay()));
+  L.push(`Weekends: ${usd(sum(wkend, amt))} over ${wkend.length} purchases; weekdays ${usd(sum(now, amt) - sum(wkend, amt))} over ${now.length - wkend.length}.`);
   const big = [...now].sort((a, b) => amt(b) - amt(a)).slice(0, 10);
   L.push(`Biggest purchases: ${big.map((t) => `${shortDate(t.date)} ${name(t)} ${usd(amt(t))}${t.category_id && catById(t.category_id) ? ` [${catById(t.category_id).name}]` : ''}${t.rating != null ? ` rated ${RATE_WORD[t.rating]}` : ''}`).join('; ')}.`);
   return L.join('\n');
@@ -590,7 +602,7 @@ function insightsBox(tab) {
   if (!insFold() && (!c || (c.hash !== hash && !c.loading))) fetchInsights(tab, key, hash, summary, false);
   const body = insFold() ? '' : !c || c.loading ? '<div class="ins-wait">reading your spending…</div>'
     : c.error ? `<div class="ins-wait">${esc(c.error)}</div>`
-    : `<ul>${c.bullets.map((b) => { const m = b.match(/^(\w[\w ]{0,14}):\s*(.*)$/); return `<li>${m ? `<b>${esc(m[1])}</b> ${esc(m[2])}` : esc(b)}</li>`; }).join('')}</ul>`;
+    : `<ul>${c.bullets.map((b) => `<li>${typeof b === 'string' ? esc(b) : `<b>${esc(b.h)}.</b> ${esc(b.t)}`}</li>`).join('')}</ul>`;
   return `<div class="insights ${insFold() ? 'folded' : ''}">
     <div class="ins-h"><button class="ins-t" data-act="insfold" aria-expanded="${!insFold()}">✦ insights <span class="caret">${insFold() ? '▸' : '▾'}</span></button>
     ${insFold() || !c || c.loading ? '' : `<button class="ins-r" data-act="insrefresh" data-tab="${tab}" aria-label="Refresh insights">↻</button>`}</div>${body}</div>`;
