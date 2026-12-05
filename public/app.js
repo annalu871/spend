@@ -714,7 +714,6 @@ function viewHome() {
       <div class="stat"><span>${totalIn >= out ? 'kept' : 'over'}</span><b class="num ${totalIn >= out ? 'pos' : 'neg'}">${show(Math.abs(totalIn - out))}</b></div>
     </div>
     <div class="home-sec">
-      <div class="home-h"><h3>by tab</h3><button class="hsort ${S.homeSort ? 'on' : ''}" data-act="homesort" aria-pressed="${!!S.homeSort}">${S.homeSort ? 'done' : '↑↓ sort'}</button></div>
         ${tRows.map((r, i) => S.homeSort ? `<div class="fgroup folded sorting"><div class="ghead">
             <span class="gname">${esc(r.x.label)}</span>
             <span class="gright"><button class="mv" data-act="tabup" data-tab="${r.x.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(r.x.label)} up">↑</button><button class="mv" data-act="tabdown" data-tab="${r.x.id}" ${i < tRows.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(r.x.label)} down">↓</button></span></div></div>`
@@ -726,6 +725,7 @@ function viewHome() {
             <span class="tname">${esc(q.name)}</span>
             <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>` : ''}
         </div>`).join('')}
+      <div class="hsort-row"><button class="hsort ${S.homeSort ? 'on' : ''}" data-act="homesort" aria-pressed="${!!S.homeSort}">${S.homeSort ? 'done' : '↑↓ sort tabs'}</button></div>
     </div>`;
 }
 

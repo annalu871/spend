@@ -374,8 +374,8 @@ details.inlist summary .muted { font-size: 13px; }
 .rate.ghost { visibility: hidden; } /* keeps income rows the same size as rated ones */
 
 /* home: reorder tabs */
-.home-h .hsort { font-size: 13px; color: var(--muted); padding: 4px 10px; border-radius: 999px; background: var(--line); }
-.home-h .hsort.on { background: var(--ink); color: var(--bg); }
+.hsort { font-size: 13px; color: var(--muted); padding: 4px 10px; border-radius: 999px; background: var(--line); }
+.hsort.on { background: var(--ink); color: var(--bg); }
 .fgroup.sorting .ghead { align-items: center; cursor: default; background: var(--card); border-radius: var(--radius); padding: 8px 8px 8px 14px; }
 .fgroup.sorting .gname { color: var(--ink); }
 .fgroup.sorting .mv, .tabopts .mv { width: 34px; height: 30px; border-radius: 8px; background: var(--bg); }
@@ -392,3 +392,37 @@ details.inlist summary .muted { font-size: 13px; }
 .insights li { font-size: 14px; line-height: 1.45; margin-bottom: 6px; color: var(--ink); }
 .insights li b { font-weight: 600; }
 .ins-wait { font-size: 13px; color: var(--muted); padding: 8px 0 10px; }
+
+/* ---------- ledger look (mock B, current fonts): ruled lines instead of boxes ---------- */
+.top h1 { font-size: 32px; letter-spacing: -0.03em; }
+.stats { gap: 0; margin: 10px 0 26px; border-top: 1.5px solid var(--ink); border-bottom: 1px solid var(--line); }
+.stat { background: none; border: 0; border-radius: 0; padding: 10px 0 12px; }
+.stat span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.stat b { font-size: 24px; font-weight: 600; margin-top: 4px; }
+.list { background: none; border: 0; border-radius: 0; overflow: visible; border-bottom: 1px solid var(--line); }
+.row:first-child { border-top: 1px solid var(--line); }
+.trow, .trow:first-child { border-top: 1px solid var(--line); }
+button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
+.trips { gap: 0; }
+.tripcard { background: none; border: 0; border-radius: 0; border-top: 1px solid var(--line); padding: 12px 4px; }
+.trips .tripcard:last-child { border-bottom: 1px solid var(--line); }
+.insights { background: none; border-radius: 0; padding: 0 0 6px; margin: 4px 0 18px; border-bottom: 1px solid var(--line); }
+.insights.folded { border: 0; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+
+/* home: tab line is the top line, its categories sit quieter under it */
+.home-sec { margin-top: 8px; }
+.fgroup { margin-top: 22px; }
+.fgroup:first-child { margin-top: 0; }
+.ghead { padding: 0 2px 8px; margin-bottom: 0; border-bottom: 1.5px solid var(--ink); }
+.ghead .gname { font-size: 17px; font-weight: 650; }
+.ghead .gright b { font-size: 17px; font-weight: 650; }
+.fgroup.folded .ghead { border-bottom: 1px solid var(--line); }
+.fgroup .list { border-bottom: 0; }
+.fgroup .list .trow:first-child { border-top: 0; }
+.trow.fpart { padding: 7px 2px 7px 18px; }
+.trow.fpart .tname { font-size: 14px; font-weight: 400; color: var(--muted); }
+.trow.fpart .tamt b { font-size: 14px; font-weight: 450; color: var(--muted); }
+.trow.fpart .delta { font-size: 10px; opacity: .75; }
+.fgroup.sorting .ghead { border: 0; background: none; padding: 8px 2px; border-bottom: 1px solid var(--line); border-radius: 0; }
+.hsort-row { display: flex; justify-content: center; margin-top: 18px; }
+.hsort { background: none; }
