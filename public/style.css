@@ -75,7 +75,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .rate.r0 { background: var(--r0); } .rate.r1 { background: var(--r1); } .rate.r2 { background: var(--r2); } .rate.r3 { background: var(--r3); }
 
 /* not yet confirmed: striped, dashed edge, italic and grey: clearly unfinished */
-.row.pending { background: repeating-linear-gradient(-45deg, #f3f0e9, #f3f0e9 6px, #ebe7de 6px, #ebe7de 12px);
+.row.pending, .row.tripguess { background: repeating-linear-gradient(-45deg, #f3f0e9, #f3f0e9 6px, #ebe7de 6px, #ebe7de 12px);
   border-left: 3px dashed var(--faint); padding-left: 9px; }
 .row.pending .store { color: var(--muted); font-weight: 500; font-style: italic; }
 .row.pending .amount { color: var(--muted); font-weight: 500; }
@@ -86,7 +86,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .row.meh .store, .row.meh .amount { color: #7d776d; font-weight: 450; }
 .row.meh .sub, .row.meh .d { color: var(--faint); }
 .row.meh:hover { filter: brightness(.99); }
-.row.pending .tag { background: transparent; border: 1px dashed var(--faint); color: var(--muted); }
+.row.pending .tag, .row .tag.tg { background: transparent; border: 1px dashed var(--faint); color: var(--muted); }
 .confirm { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--faint); color: var(--muted);
   display: grid; place-items: center; font-size: 15px; flex: none; }
 .confirm:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -115,9 +115,12 @@ nav.tabs button.on { color: var(--ink); font-weight: 600; }
 .pick.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 /* on a trip: counted with the trip, not the category */
 .row.ontrip { border-left: 3px solid var(--r2); padding-left: 11px; }
-.row.ontrip:not(.pending), .row.ontrip.meh:has(.rate) { background: #eaf4ec; border-left-color: var(--r2); }
+.row.ontrip:not(.pending):not(.tripguess), .row.ontrip.meh:has(.rate) { background: #eaf4ec; border-left-color: var(--r2); }
 .row.ontrip:hover { filter: brightness(.99); }
 .row.ontrip .amount { color: var(--r2); }
+/* trip guessed by the AI and not kept yet: unfinished, like a guessed tag */
+.row.tripguess, .row.ontrip.tripguess { border-left: 3px dashed var(--faint); padding-left: 9px; }
+.row.tripguess .amount, .row.ontrip.tripguess .amount { color: var(--muted); }
 .row.picked, .row.pending.picked, .row.meh.picked, .row.ontrip.picked { background: #efece4; }
 .selbar { position: fixed; left: 0; right: 0; bottom: calc(62px + env(safe-area-inset-bottom)); z-index: 6; padding: 0 12px; }
 .selbar .in { max-width: 600px; margin: 0 auto; display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line);
@@ -336,14 +339,14 @@ span.chip { cursor: default; }
 .home-h .num { font-weight: 650; font-size: 18px; }
 .home-sub { font-size: 12px; color: var(--muted); margin: -2px 4px 8px; }
 .home-note { font-size: 13px; color: var(--muted); margin: 8px 4px; line-height: 1.45; }
-.trow { display: grid; grid-template-columns: minmax(0, 1.2fr) 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left;
-  padding: 10px 14px; border-top: 1px solid var(--line); }
+.trow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; width: 100%; text-align: left;
+  padding: 8px 14px; border-top: 1px solid var(--line); }
 .trow:first-child { border-top: 0; }
 button.trow:hover { background: #fbfaf7; }
 .tname { font-weight: 550; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tname small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
-.tbar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
-.tbar i { display: block; height: 100%; background: var(--r1); border-radius: 3px; }
+.tdelta { text-align: right; }
+.tdelta .delta { display: inline; }
 .tamt { text-align: right; }
 .tamt b { font-weight: 600; }
 .delta { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; }

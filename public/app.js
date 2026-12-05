@@ -288,7 +288,7 @@ function selectBar() {
     <button class="linkbtn" data-act="selall">all</button>
     <span class="count">${n} selected</span>
     ${S.view === 'inbox' ? `<button class="btn small ghost" data-act="bulkskip" ${n ? '' : 'disabled'}>Not spending</button>` : ''}
-    ${(() => { const g = S.data.transactions.filter((t) => S.sel.has(t.id) && t.status === 'pending' && (t.category_id != null || t.skip_suggested)).map((t) => t.id);
+    ${(() => { const g = S.data.transactions.filter((t) => S.sel.has(t.id) && ((t.status === 'pending' && (t.category_id != null || t.skip_suggested)) || (t.trip_id && !t.trip_set))).map((t) => t.id);
       return `<button class="btn small ghost" data-act="confirmall" data-ids="${g.join(',')}" ${g.length ? '' : 'disabled'}>Accept guesses${g.length ? ` (${g.length})` : ''}</button>`; })()}
     <button class="btn small" data-act="bulktag" ${n ? '' : 'disabled'}>Tag…</button>
   </div></div>`;
@@ -616,13 +616,13 @@ function viewHome() {
   const tOut = tRows.filter((r) => r.x.id !== 'income'); // the headline total is spending only
   const tTotal = tOut.reduce((a, r) => a + r.now, 0), tBefore = P ? tOut.reduce((a, r) => a + r.before, 0) : null;
   // up is bad for spending (red) and good for income (green)
-  const delta = (now, before, inc) => {
+  // short (in a row): just the arrow and amount; the "vs last period" is said once under the heading
+  const delta = (now, before, inc, short) => {
     if (before == null || (!now && !before)) return '';
     const d = now - before;
-    return `<span class="delta ${(inc ? -d : d) > 0 ? 'up' : d ? 'down' : ''}">${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${d ? show(Math.abs(d)) : ''} vs ${esc(P.label)}</span>`;
+    return `<span class="delta ${(inc ? -d : d) > 0 ? 'up' : d ? 'down' : ''}" title="vs ${esc(P.label)}">${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${d ? show(Math.abs(d)) : ''}${short ? '' : ` vs ${esc(P.label)}`}</span>`;
   };
   const byTab = ALL_TABS.filter((x) => x.id !== 'income').map((x) => ({ x, label: x.label, v: tabRows(x.id).reduce((a, t) => a + amt(t), 0) })).filter((r) => r.x.id !== 'trips' || r.v);
-  const max = Math.max(1, ...tRows.flatMap((r) => r.parts.map((q) => q.now)));
   return `
     <div class="top"><h1>home</h1><div class="row-flex">${roundToggle()}</div></div>
     ${periodBar()}
@@ -636,12 +636,11 @@ function viewHome() {
       ${tRows.length ? `${delta(tTotal, tBefore) ? `<div class="home-sub">${delta(tTotal, tBefore)}${out ? ` · ${Math.round((tTotal / out) * 100)}% of out` : ''}</div>` : ''}
         ${tRows.map((r) => `<div class="list fgroup">
           <button class="trow fhead" data-act="view" data-v="${r.x.id}">
-            <span class="tname">${esc(r.x.label)}</span><span></span>
-            <span class="tamt"><b class="num">${show(r.now)}</b>${delta(r.now, r.before, r.x.id === 'income')}</span></button>
+            <span class="tname">${esc(r.x.label)}</span>
+            <span class="tdelta">${delta(r.now, r.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(r.now)}</b></span></button>
           ${r.parts.length ? [...r.parts].sort((a, b) => b.now - a.now).map((q) => `<button class="trow fpart" ${q.act}>
             <span class="tname">${esc(q.name)}</span>
-            <span class="tbar"><i style="width:${Math.round((q.now / max) * 100)}%"></i></span>
-            <span class="tamt"><b class="num">${show(q.now)}</b>${delta(q.now, q.before, r.x.id === 'income')}</span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}
+            <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}
         </div>`).join('')}`
         : '<div class="empty">Pick the tabs to keep an eye on: settings → tabs &amp; categories → ◎ focus. They show up here with how this period compares to the last.</div>'}
     </div>
@@ -655,14 +654,17 @@ function viewHome() {
     </details>`;
 }
 
-// "worth it": what went on purchases rated good or worth it (2-3)
-// only for focus tabs: shown on a focus tab (or "all" when any tab is a focus), counting only those tabs
+// "worth it": of the money on purchases you've rated, the share rated good or worth it (2-3).
+// Unrated purchases don't count either way. Only for focus tabs: shown on a focus tab (or "all"
+// when any tab is a focus), counting only those tabs.
 function worthBox(rows, tabs) {
   const tg = tabs.filter(tabFocus);
   if (!tg.length) return '';
   const inFocus = (t) => (onTrip(t) ? tg.includes('trips') : tg.includes(t.tab));
-  const good = rows.filter((t) => t.rating >= 2 && inFocus(t)).reduce((a, t) => a + amt(t), 0);
-  return `<div class="worth">worth it<b class="num">${show(good)}</b></div>`;
+  const rated = rows.filter((t) => t.rating != null && inFocus(t));
+  const all = rated.reduce((a, t) => a + Math.max(0, amt(t)), 0);
+  const good = rated.filter((t) => t.rating >= 2).reduce((a, t) => a + Math.max(0, amt(t)), 0);
+  return `<div class="worth" title="of the money on purchases you've rated">worth it<b class="num">${all ? `${Math.round((good / all) * 100)}%` : '—'}</b></div>`;
 }
 
 // every purchase in the period, across tabs, returns and refunds included
@@ -879,7 +881,9 @@ function rowHtml(t, showTab) {
   else if (pending) tag = '<span class="tag">needs a category</span>';
   // item is the headline; the store moves to the line underneath (store alone if no item yet)
   const title = t.item || t.store || t.raw || '—';
-  const trip = t.trip_id && S.view !== 'trips' ? tripById(t.trip_id) : null;
+  const tripGuess = !!t.trip_id && !t.trip_set && !!tripById(t.trip_id); // put on by the AI, not by you yet
+  const trip = t.trip_id && S.view !== 'trips' && !tripGuess ? tripById(t.trip_id) : null;
+  if (tripGuess) tag += `<span class="tag tg">✈ ${esc(tripById(t.trip_id).name)}?</span>`;
   const back = t.my_share != null ? venmoFor(t.id).reduce((a, v) => a + v.amount, 0) : 0;
   const owed = t.my_share != null ? Math.max(0, t.paid - t.my_share) : 0;
   const money2 = (c) => money(c, true);
@@ -892,12 +896,12 @@ function rowHtml(t, showTab) {
   const picked = S.sel?.has(t.id);
   const right = S.sel
     ? `<span class="pick ${picked ? 'on' : ''}" aria-hidden="true">${picked ? '✓' : ''}</span>`
-    : pending
+    : pending || tripGuess
     ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Confirm">✓</span>`
     : t.rating != null ? `<span class="rate r${t.rating}" title="${RATINGS[t.rating][1]}">${t.rating}</span>` : '<span class="rate none" title="not rated">·</span>';
   const meh = !pending && t.rating != null && t.rating <= 1;
   const onT = S.view !== 'trips' && onTrip(t);
-  return `<button class="row ${pending ? 'pending' : ''} ${picked ? 'picked' : ''} ${meh ? 'meh' : ''} ${onT ? 'ontrip' : ''} ${S.focus === t.id ? 'kfocus' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
+  return `<button class="row ${pending ? 'pending' : ''} ${tripGuess ? 'tripguess' : ''} ${picked ? 'picked' : ''} ${meh ? 'meh' : ''} ${onT ? 'ontrip' : ''} ${S.focus === t.id ? 'kfocus' : ''}" data-act="${S.sel ? 'pick' : 'open'}" data-id="${t.id}"${S.sel ? ` aria-pressed="${!!picked}"` : ''}>
     <span class="d num">${shortDate(t.date)}</span>
     <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc(sub)}</div></span>
     <span class="right"><span class="amount num">${show(t.amount)}</span>${right}</span>
@@ -981,6 +985,7 @@ function openSheet(t) {
   const autoRefund = !manualOn && !!(ret0?.refund_amount != null || (t && bankRefunded(t)));
   f.ret = !!ret0 && !retPaid(ret0); // waiting to send back
   f.refundedOn = autoRefund || manualOn;
+  if (!isNew && t.trip_id && !t.trip_set) f.tripSet = true; // saving keeps the guessed trip, unless you tap it off
   if (isNew && S.view === 'trips' && S.trip && tripById(S.trip)) { // logging from a trip: on that trip, dated inside it
     const tr = tripById(S.trip); f.trip_id = tr.id; f.tripSet = true;
     if (f.date < tr.start_date || f.date > tr.end_date) f.date = tr.end_date < today() ? tr.start_date : f.date < tr.start_date ? tr.start_date : f.date;
@@ -1316,9 +1321,11 @@ document.addEventListener('click', async (e) => {
     else if (a === 'confirm') {
       e.stopPropagation();
       const t = S.data.transactions.find((x) => x.id === Number(el.dataset.id));
-      if (t.skip_suggested) { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } }); toast('Hidden'); }
+      const tg = t.trip_id && !t.trip_set ? { trip_id: t.trip_id } : {}; // ✓ also keeps a guessed trip
+      if (t.status !== 'pending') { await api('/tx/' + t.id, { method: 'PATCH', body: tg }); toast(`On ${tripById(t.trip_id)?.name || 'trip'}`); }
+      else if (t.skip_suggested) { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } }); toast('Hidden'); }
       else if (t.category_id == null) return openSheet(t);
-      else { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'confirmed' } }); toast(`Confirmed · ${catById(t.category_id).name}`); }
+      else { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'confirmed', ...tg } }); toast(`Confirmed · ${catById(t.category_id).name}`); }
       await load();
     }
     else if (a === 'confirmall') { const ids = el.dataset.ids ? el.dataset.ids.split(',').map(Number) : undefined; await api('/tx/confirm-all', { body: ids ? { ids } : {} }); S.sel = null; toast('Accepted'); await load(); }

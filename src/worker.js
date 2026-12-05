@@ -980,6 +980,7 @@ async function api(req, env, url) {
         const part = ids.slice(i, i + 90), q = part.map(() => '?').join(',');
         stmts.push(env.DB.prepare(`UPDATE transactions SET status='confirmed' WHERE status='pending' AND category_id IS NOT NULL AND id IN (${q})`).bind(...part));
         stmts.push(env.DB.prepare(`UPDATE transactions SET status='ignored', skip_suggested=0 WHERE status='pending' AND skip_suggested=1 AND id IN (${q})`).bind(...part));
+        stmts.push(env.DB.prepare(`UPDATE transactions SET trip_set=1 WHERE trip_set=0 AND trip_id IS NOT NULL AND id IN (${q})`).bind(...part)); // keep guessed trips
       }
       if (stmts.length) await env.DB.batch(stmts);
     } else await env.DB.batch([
