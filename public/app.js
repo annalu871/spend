@@ -16,7 +16,7 @@ const HOME_IC = svg('<path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v9.5h12V10"/><p
 const TRIPS_TAB = { id: 'trips', label: 'trips', hint: 'travel, counted once' };
 // income: money coming in, sorted into its own categories; no ratings or trips
 const INCOME_TAB = { id: 'income', label: 'income', hint: 'pay and money in',
-  ic: svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>') };
+  ic: svg('<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>') };
 const ALL_TABS = [...TABS, TRIPS_TAB, INCOME_TAB];
 const tabMeta = (id) => ALL_TABS.find((x) => x.id === id);
 const TAB_DEFAULTS = Object.fromEntries(ALL_TABS.map((t) => [t.id, { label: t.label, hint: t.hint }]));
@@ -32,7 +32,7 @@ const applyTabNames = (names = {}) => ALL_TABS.forEach((t) => {
 });
 const TRIP_IC = TRIPS_TAB.ic = svg('<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>');
 const MENU_VIEWS = ['inbox', 'all', 'trips', 'returns', 'settings'];
-const MENU_LABELS = { inbox: 'to review', all: 'all', trips: 'trips', returns: 'returns', settings: 'settings' };
+const MENU_LABELS = { inbox: 'to review', all: 'all spending', trips: 'trips', returns: 'returns', settings: 'settings' };
 const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -478,6 +478,7 @@ const inMenu = (v) => (ALL_TABS.some((t) => t.id === v) ? !tabFocus(v) : MENU_VI
 function render() {
   if (!S.data) return;
   const pending = S.data.transactions.filter((t) => t.status === 'pending');
+  const toReview = pending.length + incToReview().length;
   const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : S.view === 'returns' ? viewReturns() : S.view === 'trips' ? viewTrips() : S.view === 'all' ? viewAll() : S.view === 'home' ? viewHome() : S.view === 'income' ? viewIncome() : viewTab(S.view);
   const openReturns = (S.data.returns || []).filter((r) => !r.dropped_off && !retPaid(r)).length;
   $('#app').innerHTML = `
@@ -486,11 +487,11 @@ function render() {
     <nav class="tabs"><div class="in">
       <button data-act="view" data-v="home" class="${S.view === 'home' ? 'on' : ''}"><span class="ic">${HOME_IC}</span>home</button>
       ${ALL_TABS.filter((t) => tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
-      <button data-act="menu" class="${inMenu(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${inMenu(S.view) ? esc(MENU_LABELS[S.view] && !ALL_TABS.some((t) => t.id === S.view) ? MENU_LABELS[S.view] : tabMeta(S.view).label) : 'more'}${pending.length + openReturns ? `<span class="badge">${pending.length + openReturns}</span>` : ''}</button>
+      <button data-act="menu" class="${inMenu(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${inMenu(S.view) ? esc(MENU_LABELS[S.view] && !ALL_TABS.some((t) => t.id === S.view) ? MENU_LABELS[S.view] : tabMeta(S.view).label) : 'more'}${toReview + openReturns ? `<span class="badge">${toReview + openReturns}</span>` : ''}</button>
     </div></nav>
     ${S.menu ? `<div class="menu-scrim" data-act="menuclose"></div><div class="menupop" role="menu">
-      <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${pending.length ? `<span class="cnt">${pending.length}</span>` : ''}</button>
-      <button data-act="view" data-v="all" class="${S.view === 'all' ? 'on' : ''}"><span class="ic">≡</span>all purchases</button>
+      <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${toReview ? `<span class="cnt">${toReview}</span>` : ''}</button>
+      <button data-act="view" data-v="all" class="${S.view === 'all' ? 'on' : ''}"><span class="ic">≡</span>all spending</button>
       ${ALL_TABS.filter((t) => !tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
       <button data-act="view" data-v="returns" class="${S.view === 'returns' ? 'on' : ''}"><span class="ic">↩︎</span>returns${openReturns ? `<span class="cnt">${openReturns}</span>` : ''}</button>
       <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
@@ -548,6 +549,14 @@ const NOT_INCOME = /payment|autopay|thank you|transfer|xfer|\bpmt\b|epay|from (s
 const isIncome = (r) => !NOT_INCOME.test(`${r.raw} ${r.store}`) && !(r.acct_balance != null && r.acct_balance < 0);
 const incomeRows = () => (S.data.incoming || []).filter(isIncome).map((r) => (r.tab ? r : Object.assign(r, { tab: 'income', paid: r.amount })));
 
+// a deposit, laid out like a purchase row; tap to pick its category
+const incRow = (t) => `<button class="row" data-act="openinc" data-id="${t.id}">
+    <span class="d num">${shortDate(t.date)}</span>
+    <span class="main"><div class="store">${esc(t.store || t.raw || '—')}</div><div class="sub">${catById(t.category_id) ? esc(catById(t.category_id).name) : '<span class="tag">needs a category</span>'}</div></span>
+    <span class="right"><span class="amount num">${show(t.amount)}</span><span class="rate ghost" aria-hidden="true"></span></span>
+  </button>`;
+// deposits still to sort: no income category yet
+const incToReview = () => incomeRows().filter((r) => !catById(r.category_id));
 function viewIncome() {
   const meta = INCOME_TAB;
   const all = incomeRows().filter(inView);
@@ -556,11 +565,7 @@ function viewIncome() {
   for (const t of all) { const k = catById(t.category_id) ? t.category_id : null; byCat.set(k, (byCat.get(k) || 0) + amt(t)); }
   const list = S.cat == null ? all : all.filter((t) => (S.cat === 'none' ? !catById(t.category_id) : t.category_id === S.cat));
   const cs = catsFor('income');
-  const row = (t) => `<button class="row" data-act="openinc" data-id="${t.id}">
-    <span class="d num">${shortDate(t.date)}</span>
-    <span class="main"><div class="store">${esc(t.store || t.raw || '—')}</div><div class="sub">${catById(t.category_id) ? esc(catById(t.category_id).name) : ''}</div></span>
-    <span class="right"><span class="amount num">${show(t.amount)}</span><span class="rate ghost" aria-hidden="true"></span></span>
-  </button>`;
+  const row = incRow;
   return `
     <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
     ${periodBar()}
@@ -653,7 +658,7 @@ function viewAll() {
   const total = confirmed.reduce((a, t) => a + amt(t), 0);
   const shown = S.min20 ? all.filter((t) => t.amount >= 2000) : all;
   return `
-    <div class="top"><h1>all</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
+    <div class="top"><h1>all spending</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
     ${periodBar()}
     <div class="summary">
       <div class="total num">${show(total)}<small>${all.length} purchase${all.length === 1 ? '' : 's'}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
@@ -763,13 +768,17 @@ async function openQr(id) {
 }
 
 function viewInbox(pending) {
+  const inc = incToReview();
   const guessed = pending.filter((t) => t.category_id != null || t.skip_suggested).length;
   return `
     <div class="top"><h1>to review</h1><div class="row-flex">${pending.length ? selectBtn() : ''}${roundToggle()}</div></div>
     <p style="color:var(--muted);margin:-6px 0 16px;font-size:14px">Grey rows came in from your bank. Tap ✓ to accept the guess, or tap the row to change it.</p>
     ${coach()}
     ${guessed ? `<div class="banner"><span><b>${guessed}</b> have a guess</span><button class="btn small" data-act="confirmall">Accept all guesses</button></div>` : ''}
-    ${pending.length ? grouped(pending, true) : '<div class="empty">All caught up.</div>'}`;
+    ${pending.length ? grouped(pending, true) : ''}
+    ${inc.length ? `<div class="month-h"><span>money in</span><span class="num">${inc.length} to sort</span></div>
+      <div class="list">${[...inc].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(incRow).join('')}</div>` : ''}
+    ${pending.length || inc.length ? '' : '<div class="empty">All caught up.</div>'}`;
 }
 
 // Notes to the guesser: plain-English feedback that goes to the AI with every guess
