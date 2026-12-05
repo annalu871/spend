@@ -891,6 +891,15 @@ async function api(req, env, url) {
   }
 
   // --- tabs: ids stay fixed; the label, hint and display settings for each are editable ---
+  // tab order: one list of ids, saved as each tab's place
+  if (path === '/taborder' && method === 'POST') {
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x) => [...TABS, 'trips', 'income'].includes(x)) : [];
+    if (!ids.length) return bad('No tabs');
+    const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
+    ids.forEach((id, k) => { tabs[id] = { ...(tabs[id] || {}), order: k }; });
+    await setSetting(env, 'tabs', JSON.stringify(tabs));
+    return json({ ok: true });
+  }
   if ((m = path.match(/^\/tabs\/(\w+)$/)) && method === 'PATCH') {
     if (![...TABS, 'trips', 'income'].includes(m[1])) return bad('Unknown tab');
     const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');

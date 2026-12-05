@@ -372,3 +372,11 @@ details.inlist summary .muted { font-size: 13px; }
 .tripcard.done { opacity: .6; }
 .trips .sec-h { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 2px 6px; }
 .rate.ghost { visibility: hidden; } /* keeps income rows the same size as rated ones */
+
+/* home: reorder tabs */
+.home-h .hsort { font-size: 13px; color: var(--muted); padding: 4px 10px; border-radius: 999px; background: var(--line); }
+.home-h .hsort.on { background: var(--ink); color: var(--bg); }
+.fgroup.sorting .ghead { align-items: center; cursor: default; background: var(--card); border-radius: var(--radius); padding: 8px 8px 8px 14px; }
+.fgroup.sorting .gname { color: var(--ink); }
+.fgroup.sorting .mv, .tabopts .mv { width: 34px; height: 30px; border-radius: 8px; background: var(--bg); }
+.fgroup.sorting .mv:disabled, .tabopts .mv:disabled { opacity: .3; cursor: default; }

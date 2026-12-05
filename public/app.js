@@ -25,6 +25,19 @@ const tabCfg = (id) => S.data?.tabs?.[id] || {};
 // focus: on the bottom bar and in focus areas on home; any other tab sits in the ☰ menu
 const tabFocus = (id) => { const c = tabCfg(id); return c.focus != null ? !!c.focus : !c.hidden; };
 // custom tab names saved in settings; an empty or missing label falls back to the default
+const TAB_IDX = Object.fromEntries(ALL_TABS.map((t, i) => [t.id, i]));
+const tabOrd = (id) => { const o = tabCfg(id).order; return Number.isFinite(o) ? o : TAB_IDX[id]; };
+// sorts the tab lists in place, so the bottom bar, menu, home, pickers and settings all follow it
+const applyTabOrder = () => { const by = (a, b) => tabOrd(a.id) - tabOrd(b.id); ALL_TABS.sort(by); TABS.sort(by); };
+async function moveTab(id, dir) {
+  const ids = ALL_TABS.map((t) => t.id), i = ids.indexOf(id), j = i + dir;
+  if (j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  S.data.tabs = { ...S.data.tabs };
+  ids.forEach((t, k) => { S.data.tabs[t] = { ...tabCfg(t), order: k }; });
+  applyTabOrder(); render();
+  await api('/taborder', { body: { ids } });
+}
 const applyTabNames = (names = {}) => ALL_TABS.forEach((t) => {
   const n = names[t.id] || {};
   t.label = n.label || TAB_DEFAULTS[t.id].label;
@@ -152,6 +165,7 @@ async function load() {
   if (!S.catInit) { S.catInit = true; restoreCat(); }
   for (const t of S.data.transactions) { t.paid = t.amount; t.amount = mine(t); }
   applyTabNames(S.data.tabs);
+  applyTabOrder();
   render();
 }
 
@@ -607,8 +621,8 @@ function viewHome() {
   const pendingAmt = S.data.transactions.filter((t) => t.status === 'pending').reduce((a, t) => a + amt(t), 0);
   const tabRows = (id) => (id === 'income' ? incomeRows() : spent.filter((t) => (id === 'trips' ? onTrip(t) : t.tab === id && !onTrip(t))));
   const sums = (rows) => ({ now: rows.reduce((a, t) => a + amt(t), 0), before: P ? rows.reduce((a, t) => a + amtIn(t, S.mode, P.y, P.m), 0) : null });
-  // every tab (focus tabs first), broken down by its categories (trips: by trip); parts with nothing now or before are left out
-  const tRows = [...ALL_TABS.filter((x) => tabFocus(x.id)), ...ALL_TABS.filter((x) => !tabFocus(x.id))].map((x) => {
+  // every tab in the saved order, broken down by its categories (trips: by trip); parts with nothing now or before are left out
+  const tRows = ALL_TABS.map((x) => {
     const rows = tabRows(x.id);
     const parts = (x.id === 'trips'
       ? (S.data.trips || []).map((tr) => ({ name: tr.name, act: `data-act="gotrip" data-id="${tr.id}"`, ...sums(rows.filter((t) => t.trip_id === tr.id)) }))
@@ -617,8 +631,6 @@ function viewHome() {
       .filter((q) => q.now || q.before);
     return { x, parts, open: homeOpen(x.id), ...sums(rows) };
   });
-  const tOut = tRows.filter((r) => r.x.id !== 'income'); // the headline total is spending only
-  const tTotal = tOut.reduce((a, r) => a + r.now, 0), tBefore = P ? tOut.reduce((a, r) => a + r.before, 0) : null;
   // up is bad for spending (red) and good for income (green)
   // short (in a row): just the arrow and amount; the "vs last period" is said once under the heading
   const delta = (now, before, inc, short) => {
@@ -635,13 +647,15 @@ function viewHome() {
       <div class="stat"><span>${totalIn >= out ? 'kept' : 'over'}</span><b class="num ${totalIn >= out ? 'pos' : 'neg'}">${show(Math.abs(totalIn - out))}</b></div>
     </div>
     <div class="home-sec">
-      <div class="home-h"><h3>by tab</h3><span class="num">${show(tTotal)}</span></div>
-      ${delta(tTotal, tBefore) ? `<div class="home-sub">${delta(tTotal, tBefore)}</div>` : ''}
-        ${tRows.map((r) => `<div class="fgroup ${r.open ? '' : 'folded'}">
+      <div class="home-h"><h3>by tab</h3><button class="hsort ${S.homeSort ? 'on' : ''}" data-act="homesort" aria-pressed="${!!S.homeSort}">${S.homeSort ? 'done' : '↑↓ sort'}</button></div>
+        ${tRows.map((r, i) => S.homeSort ? `<div class="fgroup folded sorting"><div class="ghead">
+            <span class="gname">${esc(r.x.label)}</span>
+            <span class="gright"><button class="mv" data-act="tabup" data-tab="${r.x.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(r.x.label)} up">↑</button><button class="mv" data-act="tabdown" data-tab="${r.x.id}" ${i < tRows.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(r.x.label)} down">↓</button></span></div></div>`
+          : `<div class="fgroup ${r.open ? '' : 'folded'}">
           <button class="ghead" data-act="homefold" data-v="${r.x.id}" aria-expanded="${r.open}">
             <span class="gname"><span class="caret" aria-hidden="true">${r.open ? '▾' : '▸'}</span>${esc(r.x.label)}</span>
             <span class="gright">${delta(r.now, r.before, r.x.id === 'income', true)}<b class="num">${show(r.now)}</b></span></button>
-          ${r.open ? `<div class="list">${r.parts.length ? [...r.parts].sort((a, b) => b.now - a.now).map((q) => `<button class="trow fpart" ${q.act}>
+          ${r.open ? `<div class="list">${r.parts.length ? r.parts.map((q) => `<button class="trow fpart" ${q.act}>
             <span class="tname">${esc(q.name)}</span>
             <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>` : ''}
         </div>`).join('')}
@@ -850,12 +864,15 @@ function viewSettings() {
       <h3>Tabs &amp; categories</h3>
       <p>Rename each tab and the short description under its total.<br>
       <b>◎ Focus</b> marks a tab you want to keep an eye on: it gets a spot on the bottom bar, its own breakdown on home with how it compares to the last period, and a worth-it total. Tabs without it are in the ☰ menu; their spending still counts everywhere.<br>
-      For each category: ↑ ↓ to reorder its chips, move it to another tab, or remove it (its purchases stay, uncategorized). Trips has no categories: purchases go on a trip when you pick it, or when the AI sees they clearly belong (a flight, a hotel, a place there), and count there instead of in their own tab.</p>
-      ${ALL_TABS.map((t) => `<div class="tabedit">
+      ↑ ↓ next to a tab moves it on the bottom bar, menu and home.<br>
+      For each category: ↑ ↓ to reorder its chips (home lists them in this order too), move it to another tab, or remove it (its purchases stay, uncategorized). Trips has no categories: purchases go on a trip when you pick it, or when the AI sees they clearly belong (a flight, a hotel, a place there), and count there instead of in their own tab.</p>
+      ${ALL_TABS.map((t, ti) => `<div class="tabedit">
           <input class="input" value="${esc(t.label)}" data-act="renametab" data-tab="${t.id}" data-f="label" maxlength="24" aria-label="Tab name">
           <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description"></div>
         <div class="catopts tabopts">
           <button class="opt ${tabFocus(t.id) ? 'on tgt' : ''}" data-act="tabfocus" data-tab="${t.id}" aria-pressed="${tabFocus(t.id)}">◎ focus</button>
+          <button class="mv" data-act="tabup" data-tab="${t.id}" ${ti ? '' : 'disabled'} aria-label="Move ${esc(t.label)} up">↑</button>
+          <button class="mv" data-act="tabdown" data-tab="${t.id}" ${ti < ALL_TABS.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(t.label)} down">↓</button>
         </div>
         ${t.id === 'trips' ? '' : catsFor(t.id).map((c, i, arr) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
           <button class="mv" data-act="catup" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(c.name)} up">↑</button>
@@ -1177,6 +1194,8 @@ document.addEventListener('click', async (e) => {
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
     if (a === 'menu') { S.menu = !S.menu; render(); }
     else if (a === 'menuclose') { S.menu = false; render(); }
+    else if (a === 'homesort') { S.homeSort = !S.homeSort; render(); }
+    else if (a === 'tabup' || a === 'tabdown') { const t = el.dataset.tab; await moveTab(t, a === 'tabup' ? -1 : 1); $(`[data-act=${a}][data-tab="${t}"]:not([disabled])`)?.focus(); }
     else if (a === 'homefold') { const f = homeFold(); f[el.dataset.v] = !homeOpen(el.dataset.v); localStorage.homeFold = JSON.stringify(f); render(); }
     else if (a === 'view') { S.menu = false; if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; localStorage.mode = S.mode; render(); }
