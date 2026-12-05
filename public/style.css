@@ -247,9 +247,9 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 
 /* purchase form: every category at once, grouped by tab */
 #f-item { margin-top: 4px; }
-.catpick { display: grid; gap: 10px; margin-top: 14px; }
+.catpick { display: grid; gap: 8px; margin-top: 12px; }
 .cg-h { font-size: 12px; color: var(--muted); margin: 0 0 5px; text-transform: lowercase; }
-.catpick .seg button { padding: 6px 11px; font-size: 13px; }
+.catpick .seg button { padding: 5px 10px; font-size: 13px; }
 .catpick .seg button.newcat { border-style: dashed; color: var(--muted); padding: 6px 10px; }
 .more-toggle { display: block; margin: 14px 0 0; padding: 4px 0; font-size: 13px; color: var(--muted); text-align: left; }
 .more-toggle:hover { color: var(--ink); }
@@ -371,7 +371,6 @@ details.inlist summary .muted { font-size: 13px; }
 .trow.empty-row .tname { color: var(--faint); font-style: italic; }
 /* income rows: category picked inline */
 .tripcard.done { opacity: .6; }
-.trips .sec-h { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 2px 6px; }
 .rate.ghost { visibility: hidden; } /* keeps income rows the same size as rated ones */
 
 /* home: reorder tabs */
@@ -453,11 +452,6 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 /* edit sheet, condensed */
 .amtrow { display: grid; grid-template-columns: minmax(110px, 38%) 1fr; gap: 10px; align-items: center; margin-top: 8px; }
 .amtrow .amount-input { font-size: 28px; padding: 2px 0; min-width: 0; }
-.tabpick { display: flex; gap: 4px; margin: 14px 0 8px; overflow-x: auto; scrollbar-width: none; }
-.tabpick button { font-size: 13px; padding: 5px 10px; border-radius: 999px; color: var(--muted); white-space: nowrap; }
-.tabpick button.on { background: var(--line); color: var(--ink); font-weight: 600; }
-.catseg button { padding: 6px 11px; font-size: 13px; }
-.catseg button.newcat { border-style: dashed; color: var(--muted); padding: 6px 10px; }
 .seg.rating.rate1 { margin-top: 14px; flex-wrap: nowrap; gap: 6px; }
 .seg.rating.rate1 button { flex-direction: row; justify-content: center; padding: 8px 4px; font-size: 13px; white-space: nowrap; }
 .sheet .ret-togs { flex-wrap: wrap; margin: 12px 0 0; }
@@ -486,7 +480,6 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .trips .tripcard { padding: 12px 14px; }
 .trips .tripcard:first-child { border-top: 0; }
 .trips .tripcard:last-child { border-bottom: 0; }
-.trips .sec-h { padding: 14px 14px 4px; border-top: 1px solid var(--line); }
 .insights { padding: 12px 14px 4px; margin: 0 0 14px; }
 .insights.folded { border: 1px solid var(--line); padding-bottom: 12px; }
 /* home: each tab is one card, its categories under a ruled header */

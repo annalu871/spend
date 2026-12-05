@@ -324,10 +324,6 @@ function catPicker(selected) {
   return `<div class="catpick">${TABS.map((x) => `<div class="cg"><div class="cg-h">${esc(x.label)}</div><div class="seg">${catsFor(x.id).map((c) =>
     `<button type="button" data-cat="${c.id}" class="${selected === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}<button type="button" data-newcat="${x.id}" class="newcat" aria-label="New ${esc(x.label)} category">+</button></div></div>`).join('')}</div>`;
 }
-function catPickerTabbed(selected, tab) {
-  return `<div class="tabpick">${TABS.map((x) => `<button type="button" data-picktab="${x.id}" class="${x.id === tab ? 'on' : ''}">${esc(x.label)}${catById(selected)?.tab === x.id && x.id !== tab ? ' •' : ''}</button>`).join('')}</div>
-    <div class="seg catseg">${catsFor(tab).map((c) => `<button type="button" data-cat="${c.id}" class="${selected === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}<button type="button" data-newcat="${tab}" class="newcat" aria-label="New ${esc(tabMeta(tab).label)} category">+</button></div>`;
-}
 async function newCategory(tab) {
   const name = prompt(`New ${tabMeta(tab).label} category`);
   if (!name?.trim()) return null;
@@ -423,13 +419,16 @@ function viewTrips() {
     const past = (x) => x.done || x.end_date < today();
     const ahead = trips.filter((x) => !past(x)).sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id - b.id);
     const before = trips.filter(past).sort((a, b) => b.end_date.localeCompare(a.end_date) || b.id - a.id);
-    const cards = ahead.map(card).join('')
-      + (before.length ? `<div class="sec-h">previous trips</div>${before.map(card).join('')}` : '');
+    const spent = (list) => list.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
+    // two cards, headed like the months on other tabs
+    const group = (label, list) => (list.length ? `<div class="month-h"><span>${label}</span><span class="num">${spent(list) ? show(spent(list)) : ''}</span></div>
+      <div class="trips">${list.map(card).join('')}</div>` : '');
+    const cards = group('upcoming', ahead) + group('previous', before);
     const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
     return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
       ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div></div>` : ''}
       ${insightsBox('trips')}
-      <div class="trips">${cards}</div>
+      ${cards}
       <button class="btn ghost newtrip" data-act="newtrip">+ New trip</button>
       ${trips.length ? '' : '<div class="empty">Add a trip with its dates. Flights, hotels and spending clearly from that place are suggested for it, and you can add or take off anything else.</div>'}`;
   }
@@ -1034,6 +1033,7 @@ function openSheet(t) {
 
   const root = $('#sheet-root');
   const draw = () => {
+    const near = tripsNear(f.date, f.trip_id);
     root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
       <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
       <h2>${isNew ? 'Log a purchase' : pending ? 'Review' : 'Edit'}</h2>
@@ -1042,14 +1042,15 @@ function openSheet(t) {
         <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
         <input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?" aria-label="item">
       </div>
-      ${catPickerTabbed(f.category_id, f.pickTab || catById(f.category_id)?.tab || f.tab)}
-      ${(() => { const near = tripsNear(f.date, f.trip_id); return near.length ? tripPicker(near, f.trip_id) : ''; })()}
+      ${catPicker(f.category_id)}
       <div class="seg rating rate1" id="f-rate" role="group" aria-label="worth it?">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="ret-togs">
         <button type="button" class="tog ${f.split ? 'on' : ''}" data-split="1" aria-pressed="${!!f.split}">split</button>
         <button type="button" class="tog ${f.refundedOn ? 'on' : ''} ${autoRefund ? 'auto' : ''}" data-refunded="1" aria-pressed="${f.refundedOn}" ${autoRefund ? 'disabled title="Found in your bank"' : ''}>${f.refundedOn ? 'refunded ✓' : 'refunded'}</button>
+        ${near.length ? `<button type="button" class="tog ${f.trip_id ? 'on' : ''}" data-tripmore="1" aria-expanded="${!!f.tripOpen}">✈ ${f.trip_id && tripById(f.trip_id) ? esc(tripById(f.trip_id).name) : 'trip'} ${f.tripOpen ? '▴' : '▾'}</button>` : ''}
         <button type="button" class="tog ${f.more ? 'on' : ''}" data-more="1" aria-expanded="${!!f.more}">${f.more ? 'details ▴' : `${f.store ? esc(f.store) + ' · ' : ''}${esc(showDay(f.date))} ▾`}</button>
       </div>
+      ${f.tripOpen && near.length ? tripPicker(near, f.trip_id) : ''}
       ${f.split ? splitBlock(t, f) : ''}
       <div class="more" ${f.more ? '' : 'hidden'}>
         <div class="grid2">
@@ -1084,14 +1085,14 @@ function openSheet(t) {
     if (b.dataset.act === 'close') return close();
     grab();
     if (b.dataset.more) { f.more = !f.more; return draw(); }
-    if (b.dataset.picktab) { f.pickTab = b.dataset.picktab; return draw(); }
     // the two are either/or: waiting to send it back, or the money is back
     if (b.dataset.refunded) { f.refundedOn = !f.refundedOn; return draw(); }
     if (b.dataset.cat) { // tapping the chosen one again clears it
       const id = Number(b.dataset.cat); f.category_id = f.category_id === id ? null : id; f.tab = catById(f.category_id)?.tab || f.tab; return draw();
     }
     if (b.dataset.split) { f.split = !f.split; draw(); if (f.split) setTimeout(() => $('#f-share')?.focus(), 30); return; }
-    if (b.dataset.trip) { const id = Number(b.dataset.trip) || null; f.trip_id = f.trip_id === id ? null : id; f.tripSet = true; return draw(); }
+    if (b.dataset.tripmore) { f.tripOpen = !f.tripOpen; return draw(); }
+    if (b.dataset.trip) { const id = Number(b.dataset.trip) || null; f.trip_id = f.trip_id === id ? null : id; f.tripSet = true; f.tripOpen = false; return draw(); }
     if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
     if (b.dataset.newcat) {
       const c = await newCategory(b.dataset.newcat).catch((err) => { toast(err.message); return null; });
@@ -1345,6 +1346,7 @@ document.addEventListener('click', async (e) => {
     else if (a === 'opentx') openSheet(S.data.transactions.find((t) => t.id === Number(el.dataset.id)));
     else if (a === 'open') {
       const id = Number(el.dataset.id);
+      setFocus(id, visibleIds(), !!S.focus); // remembered for the arrows; highlighted only if you were using them
       const open = () => openSheet(S.data.transactions.find((t) => t.id === id));
       // a double click / double tap on the name edits it in place; a single one still opens the sheet (after a short wait)
       if (!e.target.closest('.store')) open();
@@ -1473,28 +1475,69 @@ document.getElementById('sheet-root').addEventListener('keydown', (e) => {
   e.preventDefault();
   save.click();
 });
-document.addEventListener('keydown', (e) => {
+// the last highlighted row per view, so arrows pick up where you left off (even after a reload)
+const kLast = () => { try { return JSON.parse(localStorage.kLast || '{}'); } catch { return {}; } };
+function setFocus(id, ids = visibleIds(), show = true) {
+  if (show) S.focus = id;
+  if (id != null) localStorage.kLast = JSON.stringify({ ...kLast(), [S.view]: { id, i: ids.indexOf(id) } });
+}
+// where to land when nothing is highlighted: the last row you were on, or the one that took its place
+function resumeIndex(ids) {
+  const l = kLast()[S.view];
+  if (!l) return 0;
+  const at = ids.indexOf(l.id);
+  return at >= 0 ? at : Math.max(0, Math.min(ids.length - 1, l.i));
+}
+// after a row is accepted or rated: highlight the next one (the list may have dropped the row)
+function focusNext(id, i) {
+  const ids = visibleIds();
+  if (!ids.length) { S.focus = null; render(); return; }
+  const at = ids.indexOf(id);
+  setFocus(ids[at >= 0 ? Math.min(ids.length - 1, at + 1) : Math.min(ids.length - 1, i)], ids);
+  render(); scrollToFocus();
+}
+// Enter on a grey row: accept the guess, like ✓ (a row with no guess opens instead)
+async function acceptRow(t) {
+  const tg = t.trip_id && !t.trip_set ? { trip_id: t.trip_id } : {};
+  if (t.status !== 'pending') { await api('/tx/' + t.id, { method: 'PATCH', body: tg }); toast(`On ${tripById(t.trip_id)?.name || 'trip'}`); }
+  else if (t.skip_suggested) { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } }); toast('Hidden'); }
+  else { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'confirmed', ...tg } }); toast(`Confirmed · ${catById(t.category_id).name}`); }
+}
+const isGuess = (t) => (t.status === 'pending' && (t.category_id != null || t.skip_suggested)) || (!!t.trip_id && !t.trip_set && !!tripById(t.trip_id));
+document.addEventListener('keydown', async (e) => {
   if (e.key === 'Escape') { $('#sheet-root').innerHTML = ''; if (S.focus) { S.focus = null; render(); } return; }
-  // Rate from the keyboard: arrows (or j/k) move through the list, 0-3 rate the highlighted purchase, Enter opens it
+  // Keyboard review: arrows (or j/k) move, Enter accepts a guess (or opens the row), 0-3 rate (and accept a guess),
+  // e opens the highlighted row
   if ($('#sheet-root').innerHTML || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
   const ids = visibleIds();
   if (!ids.length) return;
   let i = ids.indexOf(S.focus);
-  if (['ArrowDown', 'ArrowUp', 'j', 'k'].includes(e.key)) {
-    e.preventDefault();
-    i = i < 0 ? 0 : Math.max(0, Math.min(ids.length - 1, i + (e.key === 'ArrowDown' || e.key === 'j' ? 1 : -1)));
-    S.focus = ids[i]; render(); scrollToFocus(); return;
+  const move = ['ArrowDown', 'ArrowUp', 'j', 'k'].includes(e.key);
+  if (!move && !/^[0-3]$/.test(e.key) && e.key !== 'Enter' && e.key !== 'e') return;
+  e.preventDefault();
+  if (i < 0) { // nothing highlighted yet: start where you left off
+    i = resumeIndex(ids); setFocus(ids[i], ids); render(); scrollToFocus();
+    if (move) return;
+  } else if (move) {
+    i = Math.max(0, Math.min(ids.length - 1, i + (e.key === 'ArrowDown' || e.key === 'j' ? 1 : -1)));
+    setFocus(ids[i], ids); render(); scrollToFocus(); return;
   }
-  if (/^[0-3]$/.test(e.key)) {
-    if (i < 0) { S.focus = ids[0]; i = 0; }
-    const t = S.data.transactions.find((x) => x.id === S.focus);
-    if (!t) return;
-    const rating = Number(e.key);
-    t.rating = t.rating === rating ? null : rating; render(); scrollToFocus();
-    api('/tx/' + t.id, { method: 'PATCH', body: { rating: t.rating } }).catch((err) => toast(err.message));
-    return;
-  }
-  if (e.key === 'Enter' && i >= 0) { e.preventDefault(); openSheet(S.data.transactions.find((x) => x.id === S.focus)); }
+  const t = S.data.transactions.find((x) => x.id === S.focus);
+  if (!t) return;
+  try {
+    if (/^[0-3]$/.test(e.key)) {
+      const rating = Number(e.key), clear = t.rating === rating;
+      const accept = !clear && t.status === 'pending' && t.category_id != null && !t.skip_suggested;
+      t.rating = clear ? null : rating;
+      if (accept) t.status = 'confirmed';
+      render(); scrollToFocus();
+      await api('/tx/' + t.id, { method: 'PATCH', body: { rating: t.rating, ...(accept ? { status: 'confirmed' } : {}) } });
+      if (accept) { toast(`Confirmed · ${catById(t.category_id).name} · ${RATINGS[rating][1]}`); await load(); }
+      if (!clear) focusNext(t.id, i);
+    } else if (e.key === 'Enter' && isGuess(t)) {
+      await acceptRow(t); await load(); focusNext(t.id, i);
+    } else openSheet(t);
+  } catch (err) { toast(err.message); }
 });
 function scrollToFocus() { $(`#app .row[data-id="${S.focus}"]`)?.scrollIntoView({ block: 'nearest' }); }
 document.addEventListener('submit', async (e) => {
