@@ -35,8 +35,6 @@ input, select, textarea { font: inherit; color: inherit; }
 .summary { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 16px; }
 .total { font-size: 38px; font-weight: 650; letter-spacing: -0.03em; line-height: 1; }
 .total small { display: block; font-size: 13px; color: var(--muted); font-weight: 400; letter-spacing: 0; margin-top: 6px; }
-.worth { text-align: right; font-size: 13px; color: var(--muted); }
-.worth b { display: block; font-size: 20px; color: var(--ink); font-weight: 600; }
 
 .modes { display: inline-flex; background: var(--line); border-radius: 9px; padding: 2px; font-size: 13px; }
 .modes button { padding: 4px 10px; border-radius: 7px; color: var(--muted); }
@@ -515,3 +513,12 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 
 .loadfail { margin-top: 30vh; text-align: center; }
 .loadfail small { display: block; margin-top: 6px; font-size: 12px; color: var(--faint); }
+
+/* worth it %: a solid pill like the 0-3 rating circles */
+.wpill { display: inline-grid; place-items: center; min-width: 34px; height: 18px; padding: 0 5px; border-radius: 999px; color: #fff;
+  font-size: 10.5px; font-weight: 650; font-variant-numeric: tabular-nums; vertical-align: 1px; }
+.wpill.wg { background: var(--r3); } .wpill.wy { background: var(--r1); } .wpill.wr { background: var(--r0); }
+.wpill.big { min-width: 56px; height: 30px; padding: 0 10px; font-size: 15px; }
+.summary .worth { order: 2; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.summary .worth small { font-size: 11px; color: var(--muted); }
+.tamt .wpill { margin-right: 8px; }

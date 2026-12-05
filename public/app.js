@@ -426,7 +426,7 @@ function viewTrips() {
     const cards = group('upcoming', ahead) + group('previous', before);
     const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
     return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
-      ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div></div>` : ''}
+      ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div>${(() => { const w = worthPct(trips.flatMap((x) => tripTx(x.id))); return w == null ? '' : `<div class="worth">${worthPill(w, true)}<small>worth it</small></div>`; })()}</div>` : ''}
       ${insightsBox('trips')}
       ${cards}
       <button class="btn ghost newtrip" data-act="newtrip">+ New trip</button>
@@ -665,6 +665,16 @@ async function fetchInsights(tab, key, hash, summary, force) {
   render();
 }
 
+// worth it: of the money on rated purchases, the share rated good or worth it (2-3); unrated ones don't count
+function worthPct(rows) {
+  const rated = rows.filter((t) => t.rating != null && t.status === 'confirmed' && amt(t) > 0);
+  const all = rated.reduce((a, t) => a + amt(t), 0);
+  return all ? Math.round((rated.filter((t) => t.rating >= 2).reduce((a, t) => a + amt(t), 0) / all) * 100) : null;
+}
+// a solid pill like the 0-3 circles: green 80%+, yellow 60%+, red below
+const worthPill = (pct, big = false) => (pct == null ? ''
+  : `<span class="wpill ${pct >= 80 ? 'wg' : pct >= 60 ? 'wy' : 'wr'} ${big ? 'big' : ''}" title="worth it: share of rated spending rated good or worth it">${pct}%</span>`);
+
 function viewTab(tab) {
   const meta = TABS.find((t) => t.id === tab);
   const inTab = S.data.transactions.filter((t) => t.tab === tab && inView(t) && !outOfLog(t));
@@ -683,6 +693,7 @@ function viewTab(tab) {
   return `
     <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${periodBar()}${selectBtn()}</div></div>
     <div class="summary">
+      ${(() => { const w = worthPct(confirmed); return w == null ? '' : `<div class="worth">${worthPill(w, true)}<small>worth it</small></div>`; })()}
       <div class="total num">${show(total)}<small>${esc(meta.hint)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}${hiddenAmt ? ` · ${show(hiddenAmt)} hidden` : ''}${tripAmt ? ` · ${show(tripAmt)} on trips` : ''}</small></div>
     </div>
     <div class="chips subtabs" role="tablist" aria-label="Categories">
@@ -752,7 +763,7 @@ function viewHome() {
     const rows = tabRows(x.id);
     const parts = (x.id === 'trips'
       ? (S.data.trips || []).map((tr) => ({ name: tr.name, act: `data-act="gotrip" data-id="${tr.id}"`, ...sums(rows.filter((t) => t.trip_id === tr.id)) }))
-      : [...catsFor(x.id).map((c) => ({ name: c.name, act: `data-act="gocat" data-id="${c.id}"`, ...sums(rows.filter((t) => t.category_id === c.id)) })),
+      : [...catsFor(x.id).map((c) => ({ name: c.name, act: `data-act="gocat" data-id="${c.id}"`, w: x.id === 'income' ? null : worthPct(rows.filter((t) => t.category_id === c.id)), ...sums(rows.filter((t) => t.category_id === c.id)) })),
          { name: 'other', act: `data-act="gocat" data-tab="${x.id}" data-id="none"`, ...sums(rows.filter((t) => t.category_id == null || !catById(t.category_id))) }])
       .filter((q) => q.now || q.before);
     return { x, parts, open: homeOpen(x.id), ...sums(rows) };
@@ -782,7 +793,7 @@ function viewHome() {
             <span class="gright">${delta(r.now, r.before, r.x.id === 'income', true)}<b class="num">${show(r.now)}</b></span></button>
           ${r.open ? `<div class="list">${r.parts.length ? r.parts.map((q) => `<button class="trow fpart" ${q.act}>
             <span class="tname">${esc(q.name)}</span>
-            <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>` : ''}
+            <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt">${worthPill(q.w)}<b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>` : ''}
         </div>`).join('')}
     </div>`;
 }
