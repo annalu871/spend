@@ -326,10 +326,10 @@ async function receiptItem(env, token, t) {
   if (text.length > 3500) { const i = Math.max(0, text.indexOf(amt) - 2500); text = text.slice(i, i + 3500); }
   const out = await env.AI.run(AI_MODEL, {
     messages: [
-      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in plain lowercase words. For products ordered online (Amazon and other shops), be specific: brand, model, size or amount, colour and what it is, in 3 to 8 words (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"); if there are several, name the main one. For food, rides and services keep it to 2 to 6 words (e.g. "oat latte and croissant", "ride to JFK", "groceries"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
+      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in plain lowercase words. For products ordered online (Amazon and other shops), be specific: brand, model, size or amount, colour and what it is, in 3 to 8 words (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"); if there are several, name the main one. For food, rides and services keep it to 2 to 6 words (e.g. "oat latte and croissant", "ride to JFK", "groceries"). For a hotel or other stay, give its name, city and dates (e.g. "ahuja residency new delhi nov 8-10"); for a flight, the route and date (e.g. "flight jfk to del nov 8"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
       { role: 'user', content: `Purchase: $${amt} at ${t.store || t.raw} (bank text: ${t.raw}) on ${t.date}\nEmail from: ${email.from}\nSubject: ${email.subject}\n\n${text}` },
     ],
-    max_tokens: 32,
+    max_tokens: 40,
   });
   const ans = String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0].replace(/^["'\s]+|["'.\s]+$/g, '').slice(0, 70);
   return !ans || /^none\b/i.test(ans) ? null : ans;
@@ -374,6 +374,61 @@ async function gmailRename(env, token) {
   return { checked: stmts.length, filled: found.filter((f) => f?.item).length, remaining: left.n };
 }
 
+// ---------- stays (hotels, Booking.com, Airbnb) ----------
+// A stay's email often shows the price in the local currency, or a total that isn't the charge, so
+// the search by amount misses it. These look through the company's booking emails from the weeks
+// before the charge instead, and the AI picks the one the charge paid for (comparing amounts roughly
+// across currencies, and against the other charges from that company the same days).
+const STAY = /booking\.com|hotel|airbnb|expedia|agoda|hostel|vrbo|resort|marriott|hilton|hyatt|\bihg\b|motel|\binn\b/i;
+const isStay = (t) => STAY.test(`${t.store} ${t.raw}`) && !/taxi|car rental|flight|airline|airways/i.test(`${t.store} ${t.raw}`);
+const STAY_BATCH = 4; // each: 1 search + up to 6 emails + 1 AI call, so a run stays under 50 outside calls
+async function stayItem(env, token, t, siblings) {
+  const day = Date.parse(t.date + 'T12:00:00Z') / 1000;
+  const words = merchantWords(t);
+  const q = `(${words.map((w) => `from:${w}`).join(' OR ')}) {confirmed confirmation reservation booking receipt} after:${day - 45 * 86400} before:${day + 3 * 86400}`;
+  const auth = { authorization: `Bearer ${token}` };
+  const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=6&q=${encodeURIComponent(q)}`, { headers: auth });
+  if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
+  const ids = ((await list.json()).messages || []).map((m) => m.id);
+  const emails = [];
+  for (const id of ids) {
+    const msg = await (await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`, { headers: auth })).json();
+    const hdr = (n) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
+    const text = emailText(msg.payload).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim() || msg.snippet || '';
+    if (emailIsMerchant(words, hdr('from'), hdr('subject'), text)) emails.push({ date: hdr('date'), subject: hdr('subject'), text: text.slice(0, 1100) });
+  }
+  if (!emails.length) return null;
+  const others = siblings.filter((o) => o.id !== t.id).map((o) => `$${dollars(o.amount)} on ${o.date}`).join(', ');
+  const out = await env.AI.run(GUESS_MODEL, {
+    messages: [
+      { role: 'system', content: 'You match a card charge to the booking email it paid for. The price in an email may be in another currency (convert roughly) or include taxes and fees, so compare amounts approximately; when several bookings fit, the bigger charge goes with the bigger booking. Reply with only the stay as its name, city and dates in plain lowercase words (e.g. "ahuja residency new delhi nov 8-10"). If no email clearly fits this charge, reply NONE.' },
+      { role: 'user', content: `Charge: $${dollars(t.amount)} at ${t.store} (bank text: ${t.raw}) on ${t.date}${others ? `\nOther charges from them around then: ${others}` : ''}\n\n${emails.map((e, i) => `Email ${i + 1} (${e.date})\nSubject: ${e.subject}\n${e.text}`).join('\n\n---\n\n')}` },
+    ],
+    max_tokens: 40,
+  });
+  const ans = String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0].replace(/^["'\s]+|["'.\s]+$/g, '').slice(0, 70);
+  return !ans || /^none\b/i.test(ans) ? null : ans;
+}
+async function gmailStays(env, token) {
+  if (!(await getSetting(env, 'gmail_stays_v1'))) { // stays checked before this existed get one more look
+    const { results } = await env.DB.prepare("SELECT id, store, raw FROM transactions WHERE item='' AND source='simplefin' AND amount > 0 AND status!='ignored'").all();
+    const st = results.filter(isStay).map((t) => env.DB.prepare("UPDATE transactions SET gmail_checked='stay' WHERE id=?").bind(t.id));
+    for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+    await setSetting(env, 'gmail_stays_v1', '1');
+  }
+  const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='stay' ORDER BY date DESC LIMIT ${STAY_BATCH}`).all();
+  if (!results.length) return { checked: 0 };
+  const near = (await env.DB.prepare("SELECT id,date,store,raw,amount FROM transactions WHERE amount > 0 AND status!='ignored' AND date >= date(?, '-4 days')")
+    .bind(results[results.length - 1].date).all()).results;
+  const found = await Promise.all(results.map((t) => stayItem(env, token, t, near.filter((o) => o.store === t.store && Math.abs(dayDiff(o.date, t.date)) <= 3))
+    .then((item) => ({ t, item }), () => null)));
+  const stmts = found.filter(Boolean).map(({ t, item }) => env.DB.prepare(
+    "UPDATE transactions SET item=CASE WHEN item='' THEN ? ELSE item END, gmail_checked=date('now') WHERE id=?").bind(item || '', t.id));
+  if (stmts.length) await env.DB.batch(stmts);
+  const left = await env.DB.prepare("SELECT COUNT(*) n FROM transactions WHERE gmail_checked='stay'").first();
+  return { checked: stmts.length, filled: found.filter((f) => f?.item).length, remaining: left.n };
+}
+
 async function gmailMatch(env) {
   if (!gid(env) || !(await getSetting(env, 'gmail_refresh'))) return { error: 'Gmail is not connected' };
   const token = await gmailToken(env);
@@ -381,11 +436,15 @@ async function gmailMatch(env) {
   if (re.more) return { checked: re.rechecked, filled: 0, remaining: 1, ...re };
   const rn = await gmailRename(env, token);
   if (rn.checked) return rn;
+  const sy = await gmailStays(env, token);
+  if (sy.checked) return { ...sy, remaining: sy.remaining + (await env.DB.prepare(`SELECT COUNT(*) n ${GMAIL_TODO}`).first()).n };
   const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount ${GMAIL_TODO} ORDER BY date DESC LIMIT ${GMAIL_BATCH}`).all();
   const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), (e) => ({ t, err: e.message }))));
   const failed = found.filter((f) => f.err);
   const stmts = found.filter((f) => !f.err).map(({ t, item }) =>
-    env.DB.prepare("UPDATE transactions SET item=CASE WHEN item='' THEN ? ELSE item END, gmail_checked=date('now') WHERE id=?").bind(item || '', t.id));
+    // a stay with no email found by amount gets a look through its booking emails next
+    env.DB.prepare("UPDATE transactions SET item=CASE WHEN item='' THEN ? ELSE item END, gmail_checked=? WHERE id=?")
+      .bind(item || '', !item && isStay(t) ? 'stay' : new Date().toISOString().slice(0, 10), t.id));
   if (stmts.length) await env.DB.batch(stmts);
   const left = await env.DB.prepare(`SELECT COUNT(*) n ${GMAIL_TODO}`).first();
   return { checked: stmts.length, filled: found.filter((f) => f.item).length, remaining: left.n, error: failed.length && !stmts.length ? failed[0].err : undefined };
