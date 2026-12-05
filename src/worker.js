@@ -745,7 +745,7 @@ async function api(req, env, url) {
       't.date, t.store, t.item, t.raw, t.amount, rt.date refund_date, -rt.amount refund_amount ' +
       'FROM returns r JOIN transactions t ON t.id=r.tx_id LEFT JOIN transactions rt ON rt.id=r.refund_tx_id ORDER BY r.due_date IS NULL, r.due_date, r.id'
     ).all()).results;
-    const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date FROM trips ORDER BY start_date DESC, id DESC').all()).results;
+    const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date, done FROM trips ORDER BY start_date DESC, id DESC').all()).results;
     const venmo = (await env.DB.prepare("SELECT gmail_id id, date, name, amount, note, tx_id FROM venmo WHERE dir='in' AND date>=date('now','-400 days') ORDER BY date DESC").all()).results;
     // money in (credits that aren't matched refunds); the app leaves out card payments and transfers
     const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.raw, -t.amount amount, t.account_id, t.category_id, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
@@ -913,6 +913,11 @@ async function api(req, env, url) {
     const [a, b] = [body.start_date, body.end_date].sort();
     await env.DB.prepare('UPDATE trips SET name=?, start_date=?, end_date=? WHERE id=?').bind(name, a, b, Number(m[1])).run();
     await assignTrips(env);
+    return json({ ok: true });
+  }
+  // complete: the trip is over and done with, so it's no longer offered when logging or sorting purchases
+  if ((m = path.match(/^\/trips\/(\d+)\/done$/)) && method === 'POST') {
+    await env.DB.prepare('UPDATE trips SET done=? WHERE id=?').bind(body.done ? 1 : 0, Number(m[1])).run();
     return json({ ok: true });
   }
   if ((m = path.match(/^\/trips\/(\d+)$/)) && method === 'DELETE') {

@@ -324,7 +324,7 @@ function openBulkSheet(ids) {
       <div class="grab"></div>
       <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
       ${catPicker(f.category_id)}
-      ${(S.data.trips || []).length ? `<div class="bulktrip">${tripPicker((S.data.trips || []).slice(0, 8), -1).replace('class="on"', 'class=""').replace('>none<', '>no trip<')}</div>` : ''}
+      ${openTrips().length ? `<div class="bulktrip">${tripPicker(tripsNear(today(), -1).slice(0, 8), -1).replace('class="on"', 'class=""').replace('>none<', '>no trip<')}</div>` : ''}
     </div></div>`;
   };
   const close = () => { root.innerHTML = ''; root.onclick = null; };
@@ -364,8 +364,11 @@ const fmtDay = (d, year) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.sli
 const tripDates = (tr) => tr.start_date === tr.end_date ? fmtDay(tr.start_date, true)
   : `${fmtDay(tr.start_date, tr.start_date.slice(0, 4) !== tr.end_date.slice(0, 4))} – ${fmtDay(tr.end_date, true)}`;
 const addDays = (d, n) => new Date(Date.parse(d + 'T12:00:00') + n * 864e5).toISOString().slice(0, 10);
-// trips worth offering for a purchase on this date: ones around it, plus the one it's on
-const tripsNear = (date, cur) => (S.data.trips || []).filter((tr) => tr.id === cur || (date >= addDays(tr.start_date, -45) && date <= addDays(tr.end_date, 14)));
+// trips to offer for a purchase: every trip not marked complete (plus the one it's on), nearest to its date first
+const openTrips = () => (S.data.trips || []).filter((tr) => !tr.done);
+const tripGap = (date, tr) => date < tr.start_date ? Date.parse(tr.start_date) - Date.parse(date) : date > tr.end_date ? Date.parse(date) - Date.parse(tr.end_date) : 0;
+const tripsNear = (date, cur) => (S.data.trips || []).filter((tr) => tr.id === cur || !tr.done)
+  .sort((a, b) => tripGap(date, a) - tripGap(date, b) || a.start_date.localeCompare(b.start_date));
 function tripPicker(list, selected) {
   return `<div class="cg tripcg"><div class="cg-h">trip</div><div class="seg">
     <button type="button" data-trip="0" class="${selected ? '' : 'on'}">none</button>
@@ -375,14 +378,17 @@ function viewTrips() {
   const trips = S.data.trips || [];
   const tr = S.trip && tripById(S.trip);
   if (!tr) {
-    const cards = trips.map((x) => {
+    const card = (x) => {
       const rows = tripTx(x.id);
       const total = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
       const pend = rows.filter((t) => t.status === 'pending').length;
-      return `<button class="tripcard" data-act="trip" data-id="${x.id}">
+      return `<button class="tripcard ${x.done ? 'done' : ''}" data-act="trip" data-id="${x.id}">
         <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${tripDates(x)} · ${rows.length} purchase${rows.length === 1 ? '' : 's'}${pend ? ` · ${pend} to review` : ''}</span></span>
         <span class="amount num">${show(total)}</span></button>`;
-    }).join('');
+    };
+    const done = trips.filter((x) => x.done);
+    const cards = trips.filter((x) => !x.done).map(card).join('')
+      + (done.length ? `<div class="sec-h">complete</div>${done.map(card).join('')}` : '');
     const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
     return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
       ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div></div>` : ''}
@@ -400,7 +406,7 @@ function viewTrips() {
   const cats = [...byCat].sort((a, b) => b[1] - a[1]);
   const list = [...rows].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   return `<button class="linkbtn back" data-act="trip" data-id="">‹ all trips</button>
-    <div class="top"><h1>${esc(tr.name)}</h1><div class="row-flex">${selectBtn()}<button class="linkbtn" data-act="edittrip" data-id="${tr.id}">edit</button></div></div>
+    <div class="top"><h1>${esc(tr.name)}</h1><div class="row-flex">${selectBtn()}<button class="linkbtn" data-act="tripdone" data-id="${tr.id}">${tr.done ? 'reopen' : '✓ complete'}</button><button class="linkbtn" data-act="edittrip" data-id="${tr.id}">edit</button></div></div>
     <div class="summary">
       <div class="total num">${show(total)}<small>${tripDates(tr)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
       <div class="worth">per day<b class="num">${show(Math.round(total / days))}</b></div>
@@ -1211,6 +1217,13 @@ document.addEventListener('click', async (e) => {
       S.sel = null; render(); window.scrollTo(0, 0); return;
     }
     if (a === 'newtrip') { openTripSheet(null); return; }
+    if (a === 'tripdone') {
+      const tr = tripById(Number(el.dataset.id)); if (!tr) return;
+      tr.done = tr.done ? 0 : 1; render();
+      try { await api(`/trips/${tr.id}/done`, { body: { done: !!tr.done } }); toast(tr.done ? `${tr.name} marked complete` : `${tr.name} reopened`); }
+      catch (err) { toast(err.message); await load(); }
+      return;
+    }
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
     if (a === 'menu') { S.menu = !S.menu; render(); }
     else if (a === 'menuclose') { S.menu = false; render(); }

@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS trips (
   name TEXT NOT NULL,
   start_date TEXT NOT NULL,       -- YYYY-MM-DD
   end_date TEXT NOT NULL,         -- YYYY-MM-DD, inclusive
+  done INTEGER NOT NULL DEFAULT 0, -- 1 once marked complete: no longer offered on purchases
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS venmo (
