@@ -358,8 +358,11 @@ details.inlist summary .muted { font-size: 13px; }
 .fgroup { margin-top: 14px; }
 .ghead { display: flex; justify-content: space-between; align-items: baseline; width: 100%; text-align: left; padding: 0 4px; margin-bottom: 6px; }
 .ghead .gname { font-size: 16px; font-weight: 650; }
-.ghead .chev { color: var(--faint); margin-left: 4px; font-weight: 400; }
-.ghead:hover .chev { color: var(--muted); }
+.ghead { cursor: pointer; }
+.ghead .caret { display: inline-block; width: 16px; color: var(--faint); font-size: 12px; }
+.ghead:hover .caret { color: var(--muted); }
+.fgroup.folded .ghead { margin-bottom: 0; }
+.fgroup.folded .gname { color: var(--muted); }
 .ghead .gright { display: flex; align-items: baseline; gap: 8px; }
 .ghead .gright b { font-size: 16px; font-weight: 650; }
 .ghead .delta { display: inline; }

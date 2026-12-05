@@ -594,6 +594,10 @@ function viewIncome() {
     ${list.length ? `<div class="list">${[...list].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(row).join('')}</div>`
       : `<div class="empty">Nothing came in for ${periodLabel()}.<br>Deposits from your bank show up here. Card payments and moves between your own accounts are left out.</div>`}`;
 }
+// home: which tabs show their categories. Saved in this browser so it sticks between visits.
+const homeFold = () => { try { return JSON.parse(localStorage.homeFold || '{}'); } catch { return {}; } };
+const homeOpen = (id) => { const f = homeFold(); return id in f ? !!f[id] : tabFocus(id); };
+
 function viewHome() {
   const P = prevPeriod();
   const inRows = incomeRows().filter(inView);
@@ -603,15 +607,15 @@ function viewHome() {
   const pendingAmt = S.data.transactions.filter((t) => t.status === 'pending').reduce((a, t) => a + amt(t), 0);
   const tabRows = (id) => (id === 'income' ? incomeRows() : spent.filter((t) => (id === 'trips' ? onTrip(t) : t.tab === id && !onTrip(t))));
   const sums = (rows) => ({ now: rows.reduce((a, t) => a + amt(t), 0), before: P ? rows.reduce((a, t) => a + amtIn(t, S.mode, P.y, P.m), 0) : null });
-  // each focus tab, broken down by its categories (trips: by trip); parts with nothing now or before are left out
-  const tRows = ALL_TABS.filter((x) => tabFocus(x.id)).map((x) => {
+  // every tab (focus tabs first), broken down by its categories (trips: by trip); parts with nothing now or before are left out
+  const tRows = [...ALL_TABS.filter((x) => tabFocus(x.id)), ...ALL_TABS.filter((x) => !tabFocus(x.id))].map((x) => {
     const rows = tabRows(x.id);
     const parts = (x.id === 'trips'
       ? (S.data.trips || []).map((tr) => ({ name: tr.name, act: `data-act="gotrip" data-id="${tr.id}"`, ...sums(rows.filter((t) => t.trip_id === tr.id)) }))
       : [...catsFor(x.id).map((c) => ({ name: c.name, act: `data-act="gocat" data-id="${c.id}"`, ...sums(rows.filter((t) => t.category_id === c.id)) })),
          { name: 'other', act: `data-act="gocat" data-tab="${x.id}" data-id="none"`, ...sums(rows.filter((t) => t.category_id == null || !catById(t.category_id))) }])
       .filter((q) => q.now || q.before);
-    return { x, parts, ...sums(rows) };
+    return { x, parts, open: homeOpen(x.id), ...sums(rows) };
   });
   const tOut = tRows.filter((r) => r.x.id !== 'income'); // the headline total is spending only
   const tTotal = tOut.reduce((a, r) => a + r.now, 0), tBefore = P ? tOut.reduce((a, r) => a + r.before, 0) : null;
@@ -622,7 +626,6 @@ function viewHome() {
     const d = now - before;
     return `<span class="delta ${(inc ? -d : d) > 0 ? 'up' : d ? 'down' : ''}" title="vs ${esc(P.label)}">${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${d ? show(Math.abs(d)) : ''}${short ? '' : ` vs ${esc(P.label)}`}</span>`;
   };
-  const byTab = ALL_TABS.filter((x) => x.id !== 'income').map((x) => ({ x, label: x.label, v: tabRows(x.id).reduce((a, t) => a + amt(t), 0) })).filter((r) => r.x.id !== 'trips' || r.v);
   return `
     <div class="top"><h1>home</h1><div class="row-flex">${roundToggle()}</div></div>
     ${periodBar()}
@@ -632,26 +635,17 @@ function viewHome() {
       <div class="stat"><span>${totalIn >= out ? 'kept' : 'over'}</span><b class="num ${totalIn >= out ? 'pos' : 'neg'}">${show(Math.abs(totalIn - out))}</b></div>
     </div>
     <div class="home-sec">
-      <div class="home-h"><h3>focus areas</h3><span class="num">${show(tTotal)}</span></div>
-      ${tRows.length ? `${delta(tTotal, tBefore) ? `<div class="home-sub">${delta(tTotal, tBefore)}${out ? ` · ${Math.round((tTotal / out) * 100)}% of out` : ''}</div>` : ''}
-        ${tRows.map((r) => `<div class="fgroup">
-          <button class="ghead" data-act="view" data-v="${r.x.id}">
-            <span class="gname">${esc(r.x.label)}<span class="chev" aria-hidden="true">›</span></span>
+      <div class="home-h"><h3>by tab</h3><span class="num">${show(tTotal)}</span></div>
+      ${delta(tTotal, tBefore) ? `<div class="home-sub">${delta(tTotal, tBefore)}</div>` : ''}
+        ${tRows.map((r) => `<div class="fgroup ${r.open ? '' : 'folded'}">
+          <button class="ghead" data-act="homefold" data-v="${r.x.id}" aria-expanded="${r.open}">
+            <span class="gname"><span class="caret" aria-hidden="true">${r.open ? '▾' : '▸'}</span>${esc(r.x.label)}</span>
             <span class="gright">${delta(r.now, r.before, r.x.id === 'income', true)}<b class="num">${show(r.now)}</b></span></button>
-          <div class="list">${r.parts.length ? [...r.parts].sort((a, b) => b.now - a.now).map((q) => `<button class="trow fpart" ${q.act}>
+          ${r.open ? `<div class="list">${r.parts.length ? [...r.parts].sort((a, b) => b.now - a.now).map((q) => `<button class="trow fpart" ${q.act}>
             <span class="tname">${esc(q.name)}</span>
-            <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>
-        </div>`).join('')}`
-        : '<div class="empty">Pick the tabs to keep an eye on: settings → tabs &amp; categories → ◎ focus. They show up here with how this period compares to the last.</div>'}
-    </div>
-    <div class="home-sec">
-      <div class="home-h"><h3>out by tab</h3><span class="num">${show(byTab.reduce((a, r) => a + r.v, 0))}</span></div>
-      <div class="list">${byTab.map(({ x, label, v }) => `<button class="trow" data-act="view" data-v="${x.id}"><span class="tname">${esc(label)}</span><span></span><span class="tamt"><b class="num">${show(v)}</b></span></button>`).join('')}</div>
-    </div>
-    <details class="home-sec inlist"><summary><h3>money in</h3><span class="muted">${inRows.length} credit${inRows.length === 1 ? '' : 's'}</span></summary>
-      <p class="home-note">Counts deposits like pay and money from others. Card payments, transfers between your accounts, and refunds matched to a purchase are left out.</p>
-      ${inRows.length ? `<div class="list">${inRows.map((r) => `<div class="trow"><span class="tname">${esc(r.store || r.raw)}<small>${shortDate(r.date)}</small></span><span></span><span class="tamt"><b class="num">${show(amt(r))}</b></span></div>`).join('')}</div>` : '<div class="empty">Nothing came in this period.</div>'}
-    </details>`;
+            <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>` : ''}
+        </div>`).join('')}
+    </div>`;
 }
 
 // "worth it": of the money on purchases you've rated, the share rated good or worth it (2-3).
@@ -1183,6 +1177,7 @@ document.addEventListener('click', async (e) => {
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
     if (a === 'menu') { S.menu = !S.menu; render(); }
     else if (a === 'menuclose') { S.menu = false; render(); }
+    else if (a === 'homefold') { const f = homeFold(); f[el.dataset.v] = !homeOpen(el.dataset.v); localStorage.homeFold = JSON.stringify(f); render(); }
     else if (a === 'view') { S.menu = false; if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; localStorage.mode = S.mode; render(); }
     else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
