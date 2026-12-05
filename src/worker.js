@@ -542,23 +542,68 @@ async function matchVenmo(env) {
 }
 
 // ---------- trips ----------
-// A trip has a start and end date. Purchases in that range are put on it automatically when they are
-// day-to-day spending (moments), travel (a category named like trip/travel) or not sorted yet, so rent
-// or an Amazon order for home during a trip stays off it. Anything you put on or take off a trip
-// yourself (trip_set=1) is left as you set it.
-async function assignTrips(env) {
-  await env.DB.prepare(
-    `UPDATE transactions SET trip_id = (
-       SELECT tr.id FROM trips tr WHERE transactions.date BETWEEN tr.start_date AND tr.end_date
-         AND (transactions.category_id IS NULL OR transactions.category_id IN
-           (SELECT id FROM categories WHERE tab='moments' OR name LIKE '%trip%' OR name LIKE '%travel%'))
-       ORDER BY tr.start_date DESC, tr.id DESC LIMIT 1)
-     WHERE trip_set = 0 AND status != 'ignored' AND amount > 0
-       AND trip_id IS NOT (
-       SELECT tr.id FROM trips tr WHERE transactions.date BETWEEN tr.start_date AND tr.end_date
-         AND (transactions.category_id IS NULL OR transactions.category_id IN
-           (SELECT id FROM categories WHERE tab='moments' OR name LIKE '%trip%' OR name LIKE '%travel%'))
-       ORDER BY tr.start_date DESC, tr.id DESC LIMIT 1)`).run();
+// Purchases are put on a trip only by what was bought: the AI is shown your open trips and each
+// purchase's store and item, never its date, and picks a trip only when the purchase clearly belongs
+// to one (an airline or hotel for it, a store in that place). Anything you put on or take off a trip
+// yourself (trip_set=1) is left as you set it, and so is anything on a completed trip.
+const TRIP_BATCH = 40;
+const TRIP_CALLS = 2;
+async function aiTrips(env) {
+  const { results: trips } = await env.DB.prepare('SELECT id, name FROM trips WHERE done=0 ORDER BY id').all();
+  const open = new Set(trips.map((t) => t.id));
+  const sig = trips.map((t) => `${t.id}:${t.name}`).join(',');
+  const { results } = await env.DB.prepare(
+    "SELECT id, store, item, raw, trip_id, trip_key FROM transactions WHERE trip_set=0 AND status!='ignored' AND amount>0 ORDER BY date DESC").all();
+  const groups = new Map();
+  const clear = [];
+  for (const t of results) {
+    if (t.trip_id != null && !open.has(t.trip_id)) continue; // on a completed trip: leave it
+    if (!trips.length) { if (t.trip_id != null) clear.push(t.id); continue; }
+    const g = `${t.store.toLowerCase()}|${(t.item || '').toLowerCase()}|${storeKey(t.raw)}`;
+    const key = fnv(`${g}|${sig}`);
+    if (t.trip_key === key) continue;
+    if (!groups.has(g)) groups.set(g, { t, key, ids: [] });
+    groups.get(g).ids.push(t.id);
+  }
+  for (let i = 0; i < clear.length; i += 90) {
+    const part = clear.slice(i, i + 90);
+    await env.DB.prepare(`UPDATE transactions SET trip_id=NULL WHERE id IN (${part.map(() => '?').join(',')})`).bind(...part).run();
+  }
+  const todo = [...groups.values()];
+  if (!todo.length) return { asked: 0, remaining: 0 };
+  const system = `You decide whether a person's purchases belong to one of their trips, judging only by what was bought and where.
+Trips (id: name):
+${trips.map((t) => `${t.id}: ${t.name}`).join('\n')}
+
+Pick a trip only when the store or item clearly ties the purchase to it: a flight, hotel, rental or tour for that place, or a store, restaurant or transit system located there. Everyday purchases (groceries, rent, subscriptions, online orders, local spots, gas) are not on a trip. When unsure, leave it off.
+Reply with only a JSON array listing just the purchases that belong to a trip, no other text: [{"n":3,"t":2}]. Reply [] if none do.`;
+  const batches = [];
+  for (let i = 0; i < todo.length && batches.length < TRIP_CALLS; i += TRIP_BATCH) batches.push(todo.slice(i, i + TRIP_BATCH));
+  const stmts = [];
+  let asked = 0;
+  await Promise.all(batches.map(async (batch) => {
+    const list = batch.map(({ t }, i) => `${i + 1}. ${t.store}${t.item ? ` | item: ${t.item}` : ''} | bank text: ${t.raw}`).join('\n');
+    let out;
+    try {
+      out = await env.AI.run(GUESS_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: list }], max_tokens: 12 * batch.length + 50 });
+    } catch (e) { console.error('trips', e); return; }
+    let ans = out?.response ?? out?.choices?.[0]?.message?.content ?? '';
+    if (typeof ans !== 'string') ans = JSON.stringify(ans);
+    let arr;
+    try { arr = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('trips parse', ans.slice(0, 200)); return; }
+    const byN = new Map((Array.isArray(arr) ? arr : []).map((o) => [Number(o?.n), Number(o?.t)]));
+    asked += batch.length;
+    batch.forEach((g, i) => {
+      const tid = open.has(byN.get(i + 1)) ? byN.get(i + 1) : null;
+      for (let j = 0; j < g.ids.length; j += 90) {
+        const part = g.ids.slice(j, j + 90);
+        stmts.push(env.DB.prepare(`UPDATE transactions SET trip_id=?, trip_key=? WHERE id IN (${part.map(() => '?').join(',')})`)
+          .bind(tid, g.key, ...part));
+      }
+    });
+  }));
+  for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+  return { asked, remaining: todo.length - asked };
 }
 const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 
@@ -726,7 +771,6 @@ async function api(req, env, url) {
   let m;
 
   if (path === '/state' && method === 'GET') {
-    await assignTrips(env);
     const [cats, accts, txs, conn, last] = await Promise.all([
       env.DB.prepare('SELECT * FROM categories ORDER BY tab, sort, id').all(),
       env.DB.prepare('SELECT * FROM accounts ORDER BY org, name').all(),
@@ -901,7 +945,6 @@ async function api(req, env, url) {
     if (!name || !isDate(body.start_date) || !isDate(body.end_date)) return bad('Need a name and both dates');
     const [a, b] = [body.start_date, body.end_date].sort();
     const r = await env.DB.prepare('INSERT INTO trips(name,start_date,end_date) VALUES(?,?,?) RETURNING id').bind(name, a, b).first();
-    await assignTrips(env);
     return json({ id: r.id });
   }
   if ((m = path.match(/^\/trips\/(\d+)$/)) && method === 'PATCH') {
@@ -909,7 +952,6 @@ async function api(req, env, url) {
     if (!name || !isDate(body.start_date) || !isDate(body.end_date)) return bad('Need a name and both dates');
     const [a, b] = [body.start_date, body.end_date].sort();
     await env.DB.prepare('UPDATE trips SET name=?, start_date=?, end_date=? WHERE id=?').bind(name, a, b, Number(m[1])).run();
-    await assignTrips(env);
     return json({ ok: true });
   }
   // complete: the trip is over and done with, so it's no longer offered when logging or sorting purchases
@@ -923,7 +965,6 @@ async function api(req, env, url) {
       env.DB.prepare('UPDATE transactions SET trip_id=NULL, trip_set=0 WHERE trip_id=?').bind(id),
       env.DB.prepare('DELETE FROM trips WHERE id=?').bind(id),
     ]);
-    await assignTrips(env);
     return json({ ok: true });
   }
   if (path === '/categories' && method === 'POST') {
@@ -1028,7 +1069,11 @@ async function api(req, env, url) {
   // --- Gmail ---
   if (path === '/gmail/match' && method === 'POST') return json(await gmailMatch(env));
   if (path === '/venmo/sync' && method === 'POST') return json(await venmoSync(env));
-  if (path === '/guess' && method === 'POST') return json(await aiGuess(env));
+  if (path === '/guess' && method === 'POST') {
+    const g = await aiGuess(env);
+    const t = await aiTrips(env).catch((e) => (console.error('trips', e), { asked: 0, remaining: 0 }));
+    return json({ ...g, asked: g.asked + t.asked, remaining: g.remaining + t.remaining });
+  }
   if (path === '/guess/notes' && method === 'PUT') {
     const notes = (Array.isArray(body.notes) ? body.notes : []).map((n) => String(n).trim().slice(0, 300)).filter(Boolean).slice(0, 40);
     await setSetting(env, 'guess_notes', JSON.stringify(notes));
@@ -1058,6 +1103,7 @@ export default {
     await ensureSeeded(env);
     if (await getSetting(env, 'simplefin_url')) await sync(env);
     for (let i = 0; i < 4; i++) { const g = await aiGuess(env).catch((e) => (console.error('guess', e), {})); if (!g.remaining || !g.asked) break; }
+    for (let i = 0; i < 4; i++) { const t = await aiTrips(env).catch((e) => (console.error('trips', e), {})); if (!t.remaining || !t.asked) break; }
     // one batch a day here; the app works through the rest when it syncs
     if (await getSetting(env, 'gmail_refresh')) {
       await gmailMatch(env).catch((e) => console.error('gmail', e));

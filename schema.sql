@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS transactions (
   ai_label TEXT,                -- AI category guess: category id, 'skip', or '' when unsure
   ai_key TEXT,                  -- what that guess was made from; a new guess is asked for when it changes
   trip_id INTEGER,              -- trip this purchase was part of (on top of its category)
-  trip_set INTEGER NOT NULL DEFAULT 0, -- 1 = trip chosen by hand, so the dates don't change it
+  trip_key TEXT,                -- what the AI trip check was made from (store, item, open trips)
+  trip_set INTEGER NOT NULL DEFAULT 0, -- 1 = trip chosen by hand, so the AI trip check leaves it alone
   refund_of INTEGER,            -- on a bank credit: the purchase it refunds
   my_share INTEGER,             -- paid for friends: cents that were yours (null = all yours)
   created_at TEXT NOT NULL DEFAULT (datetime('now'))

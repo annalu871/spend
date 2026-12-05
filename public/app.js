@@ -403,7 +403,7 @@ function viewTrips() {
     </div>
     ${cats.length ? `<div class="chips">${cats.map(([id, amt]) => `<span class="chip">${esc(catById(id)?.name || 'other')}<span class="amt num">${show(amt)}</span></span>`).join('')}</div>` : ''}
     ${list.length ? `<div class="list">${list.map((t) => rowHtml(t, true)).join('')}</div>`
-      : '<div class="empty">Nothing on this trip yet. Purchases in its dates show up here; to add a flight or hotel booked earlier, open it and pick this trip.</div>'}`;
+      : '<div class="empty">Nothing on this trip yet. Purchases that clearly belong to it (a flight, a hotel, a place there) are added by what was bought, not by date; to add anything else, open it and pick this trip.</div>'}`;
 }
 // money in: just its category
 function openIncomeSheet(r) {
@@ -468,6 +468,7 @@ function openTripSheet(tr) {
         await api('/trips/' + tr.id, { method: 'DELETE' }); S.trip = null; toast('Deleted');
       } else return;
       close(); await load();
+      runGuess(); // the AI looks for purchases that belong on the trip by what was bought
     } catch (err) { toast(err.message); }
   };
 }
@@ -1241,7 +1242,7 @@ document.addEventListener('click', async (e) => {
     if (a === 'tripdone') {
       const tr = tripById(Number(el.dataset.id)); if (!tr) return;
       tr.done = tr.done ? 0 : 1; render();
-      try { await api(`/trips/${tr.id}/done`, { body: { done: !!tr.done } }); toast(tr.done ? `${tr.name} marked complete` : `${tr.name} reopened`); }
+      try { await api(`/trips/${tr.id}/done`, { body: { done: !!tr.done } }); toast(tr.done ? `${tr.name} marked complete` : `${tr.name} reopened`); runGuess(); }
       catch (err) { toast(err.message); await load(); }
       return;
     }
