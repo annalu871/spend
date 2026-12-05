@@ -393,16 +393,17 @@ async function gmailRename(env, token) {
 
 // ---------- stays (hotels, Booking.com, Airbnb) ----------
 // A stay's email often shows the price in the local currency, or a total that isn't the charge, so
-// the search by amount misses it. These look through the company's booking emails from the weeks
-// before the charge instead, and the AI picks the one the charge paid for (comparing amounts roughly
-// across currencies, and against the other charges from that company the same days).
+// the search by amount misses it. Instead, all of a day's charges from that company are matched at
+// once against its booking confirmations from the half year before: the AI pairs each charge with a
+// booking (comparing amounts roughly across currencies), and each booking goes to one charge only,
+// so several charges can't all be named after the same hotel.
 const STAY = /booking\.com|hotel|airbnb|expedia|agoda|hostel|vrbo|resort|marriott|hilton|hyatt|\bihg\b|motel|\binn\b/i;
 const isStay = (t) => STAY.test(`${t.store} ${t.raw}`) && !/taxi|car rental|flight|airline|airways/i.test(`${t.store} ${t.raw}`);
-const STAY_BATCH = 3; // each: 1 search + up to 10 emails + 1 AI call, so a run stays under 50 outside calls
-async function stayItem(env, token, t, siblings) {
-  const day = Date.parse(t.date + 'T12:00:00Z') / 1000;
-  const words = merchantWords(t);
-  // bookings are often made months before the card is charged, so look back half a year, at confirmations only
+const STAY_GROUPS = 3; // each: 1 search + up to 10 emails + 1 AI call, so a run stays under 50 outside calls
+async function stayGroup(env, token, group, taken) {
+  const t0 = group[0];
+  const day = Date.parse(t0.date + 'T12:00:00Z') / 1000;
+  const words = merchantWords(t0);
   const q = `(${words.map((w) => `from:${w}`).join(' OR ')}) subject:(confirmed OR confirmation OR reservation OR booked OR receipt OR charged OR payment) after:${day - 180 * 86400} before:${day + 3 * 86400}`;
   const auth = { authorization: `Bearer ${token}` };
   const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=${encodeURIComponent(q)}`, { headers: auth });
@@ -415,18 +416,27 @@ async function stayItem(env, token, t, siblings) {
     const text = emailText(msg.payload).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim() || msg.snippet || '';
     if (emailIsMerchant(words, hdr('from'), hdr('subject'), text)) emails.push({ date: hdr('date'), subject: hdr('subject'), text: text.slice(0, 800) });
   }
-  if (!emails.length) { console.log('stay', t.id, 'emails', ids.length, 'from merchant', 0); return null; }
-  const others = siblings.filter((o) => o.id !== t.id).map((o) => `$${dollars(o.amount)} on ${o.date}`).join(', ');
+  console.log('stays', t0.date, t0.store, 'charges', group.length, 'emails', ids.length, 'from merchant', emails.length);
+  if (!emails.length) return new Map();
   const out = await env.AI.run(GUESS_MODEL, {
     messages: [
-      { role: 'system', content: 'You match a card charge to the booking email it paid for. The price in an email may be in another currency (convert roughly) or include taxes and fees, so compare amounts approximately; when several bookings fit, the bigger charge goes with the bigger booking. Reply with only the stay as its check-in date as month/day, then the city, then the name of the place, in plain lowercase words (e.g. "11/8 new delhi ahuja residency"). If no email clearly fits this charge, reply NONE.' },
-      { role: 'user', content: `Charge: $${dollars(t.amount)} at ${t.store} (bank text: ${t.raw}) on ${t.date}${others ? `\nOther charges from them around then: ${others}` : ''}\n\n${emails.map((e, i) => `Email ${i + 1} (${e.date})\nSubject: ${e.subject}\n${e.text}`).join('\n\n---\n\n')}` },
+      { role: 'system', content: 'You match card charges to the booking emails they paid for. Several emails can be about the same booking (confirmation, reminder, receipt); a booking pays for one charge only, so never give two charges the same booking unless the emails clearly show separate rooms or bookings. Prices in the emails may be in another currency (convert roughly) or include taxes and fees: compare amounts approximately, the bigger charge going with the bigger booking. Name each stay as its check-in date as month/day, then the city, then the name of the place, in plain lowercase words (e.g. "11/8 new delhi ahuja residency"). Reply with only a JSON array, one object per charge you can match: [{"c":1,"e":2,"stay":"11/8 new delhi ahuja residency"}], where c is the charge number and e the email number. Leave out a charge if no booking clearly fits it. Reply [] if none fit.' },
+      { role: 'user', content: `Charges from ${t0.store} (bank text: ${t0.raw}):\n${group.map((t, i) => `${i + 1}. $${dollars(t.amount)} on ${t.date}`).join('\n')}${taken.length ? `\n\nAlready matched to other charges, so not these: ${taken.join('; ')}` : ''}\n\n${emails.map((e, i) => `Email ${i + 1} (${e.date})\nSubject: ${e.subject}\n${e.text}`).join('\n\n---\n\n')}` },
     ],
-    max_tokens: 40,
+    max_tokens: 40 * group.length + 60,
   });
-  const ans = tidyItem(String(out?.response ?? out?.choices?.[0]?.message?.content ?? '').split('\n')[0]);
-  console.log('stay', t.id, 'emails', ids.length, 'from merchant', emails.length, 'answer', ans);
-  return !ans || /^none\b/i.test(ans) ? null : ans;
+  let ans = out?.response ?? out?.choices?.[0]?.message?.content ?? '';
+  if (typeof ans !== 'string') ans = JSON.stringify(ans);
+  let arr = [];
+  try { arr = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('stays parse', ans.slice(0, 200)); }
+  const usedE = new Set(), usedName = new Set(taken), names = new Map();
+  for (const o of Array.isArray(arr) ? arr : []) {
+    const t = group[Number(o?.c) - 1], e = Number(o?.e), name = tidyItem(String(o?.stay || ''));
+    if (!t || names.has(t.id) || !name || /^none\b/.test(name) || usedE.has(e) || usedName.has(name)) continue; // one booking, one charge
+    usedE.add(e); usedName.add(name); names.set(t.id, name);
+  }
+  console.log('stays', t0.date, 'matched', [...names.entries()].map(([id, n]) => `${id}: ${n}`).join(', '));
+  return names;
 }
 async function gmailStays(env, token) {
   if (!(await getSetting(env, 'gmail_stays_v1'))) { // stays checked before this existed get one more look
@@ -447,17 +457,29 @@ async function gmailStays(env, token) {
     for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
     await setSetting(env, 'gmail_stays_v3', '1');
   }
-  const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='stay' ORDER BY date DESC LIMIT ${STAY_BATCH}`).all();
-  if (!results.length) return { checked: 0 };
-  const near = (await env.DB.prepare("SELECT id,date,store,raw,amount FROM transactions WHERE amount > 0 AND status!='ignored' AND date >= date(?, '-4 days')")
-    .bind(results[results.length - 1].date).all()).results;
-  const found = await Promise.all(results.map((t) => stayItem(env, token, t, near.filter((o) => o.store === t.store && Math.abs(dayDiff(o.date, t.date)) <= 3))
-    .then((item) => ({ t, item }), () => null)));
-  const stmts = found.filter(Boolean).map(({ t, item }) => env.DB.prepare(
-    `UPDATE transactions SET ${item ? 'item=?, ' : ''}gmail_checked=date('now') WHERE id=?`).bind(...(item ? [item, t.id] : [t.id])));
+  const { results: queued } = await env.DB.prepare("SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='stay' ORDER BY date DESC, amount DESC").all();
+  if (!queued.length) return { checked: 0 };
+  const groups = new Map(); // a day's charges from one company are matched together
+  for (const t of queued) { const k = `${t.store}|${t.date}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
+  const todo = [...groups.values()].slice(0, STAY_GROUPS);
+  const stmts = [];
+  let checked = 0, filled = 0;
+  for (const group of todo) {
+    const t0 = group[0];
+    // bookings already on that company's other charges around then aren't offered again
+    const { results: named } = await env.DB.prepare(
+      "SELECT item FROM transactions WHERE store=? AND item!='' AND IFNULL(gmail_checked,'')!='stay' AND date BETWEEN date(?, '-3 days') AND date(?, '+3 days')").bind(t0.store, t0.date, t0.date).all();
+    const names = await stayGroup(env, token, group, [...new Set(named.map((r) => r.item))]).catch((e) => (console.error('stays', e), null));
+    if (!names) continue;
+    for (const t of group) {
+      const item = names.get(t.id);
+      checked++; if (item) filled++;
+      stmts.push(env.DB.prepare(`UPDATE transactions SET ${item ? 'item=?, ' : ''}gmail_checked=date('now') WHERE id=?`).bind(...(item ? [item, t.id] : [t.id])));
+    }
+  }
   if (stmts.length) await env.DB.batch(stmts);
   const left = await env.DB.prepare("SELECT COUNT(*) n FROM transactions WHERE gmail_checked='stay'").first();
-  return { checked: stmts.length, filled: found.filter((f) => f?.item).length, remaining: left.n };
+  return { checked, filled, remaining: left.n };
 }
 
 async function gmailMatch(env) {

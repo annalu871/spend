@@ -390,15 +390,18 @@ function viewTrips() {
         <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${tripDates(x)} · ${rows.length} purchase${rows.length === 1 ? '' : 's'}${pend ? ` · ${pend} to review` : ''}</span></span>
         <span class="amount num">${show(total)}</span></button>`;
     };
-    const done = trips.filter((x) => x.done);
-    const cards = trips.filter((x) => !x.done).map(card).join('')
-      + (done.length ? `<div class="sec-h">complete</div>${done.map(card).join('')}` : '');
+    // current and upcoming first, soonest at the top; trips that are over (or marked complete) below, latest first
+    const past = (x) => x.done || x.end_date < today();
+    const ahead = trips.filter((x) => !past(x)).sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id - b.id);
+    const before = trips.filter(past).sort((a, b) => b.end_date.localeCompare(a.end_date) || b.id - a.id);
+    const cards = ahead.map(card).join('')
+      + (before.length ? `<div class="sec-h">previous trips</div>${before.map(card).join('')}` : '');
     const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
     return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
       ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div></div>` : ''}
       <div class="trips">${cards}</div>
       <button class="btn ghost newtrip" data-act="newtrip">+ New trip</button>
-      ${trips.length ? '' : '<div class="empty">Add a trip with its dates. Meals, rides and other day-to-day spending in those dates is added to it on its own, and you can add or take off anything else.</div>'}`;
+      ${trips.length ? '' : '<div class="empty">Add a trip with its dates. Flights, hotels and spending clearly from that place are suggested for it, and you can add or take off anything else.</div>'}`;
   }
   const rows = tripTx(tr.id);
   const confirmed = rows.filter((t) => t.status === 'confirmed');
