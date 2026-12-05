@@ -423,8 +423,8 @@ function viewTrips() {
       + (before.length ? `<div class="sec-h">previous trips</div>${before.map(card).join('')}` : '');
     const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
     return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
-      ${insightsBox('trips')}
       ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div></div>` : ''}
+      ${insightsBox('trips')}
       <div class="trips">${cards}</div>
       <button class="btn ghost newtrip" data-act="newtrip">+ New trip</button>
       ${trips.length ? '' : '<div class="empty">Add a trip with its dates. Flights, hotels and spending clearly from that place are suggested for it, and you can add or take off anything else.</div>'}`;
