@@ -380,7 +380,7 @@ async function receiptItem(env, token, t) {
   if (text.length > 3500) { const i = Math.max(0, text.indexOf(amt) - 2500); text = text.slice(i, i + 3500); }
   const out = await env.AI.run(AI_MODEL, {
     messages: [
-      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in plain lowercase words. For products ordered online (Amazon and other shops), be specific: brand, model, size or amount, colour and what it is, in 3 to 8 words (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"); if there are several, name the main one. For food, rides and services keep it to 2 to 6 words (e.g. "oat latte and croissant", "ride to JFK", "groceries"). For a hotel or other stay, the check-in date as month/day, then the city, then the name of the place (e.g. "11/8 new delhi ahuja residency"); for a flight ticket, the departure date as month/day, then "flight", then from and to (e.g. "11/8 flight jfk to del", "4/15 flight palm springs to newark"; a round trip: "11/8 flight jfk to del and back 11/30"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
+      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in plain lowercase words. For products ordered online (Amazon and other shops), be specific: brand, model, size or amount, colour and what it is, in 3 to 8 words (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"); if there are several, name the main one. For food, rides and services keep it to 2 to 6 words (e.g. "oat latte and croissant", "ride to JFK", "groceries"). For a hotel or other stay, the check-in date as month/day, then the city, then the name of the place (e.g. "11/8 new delhi ahuja residency"); for a flight, the departure date as month/day, then the airline, then "flight", then the cities from and to, as city names not airport codes (e.g. "11/8 air india flight new york to delhi", "4/15 united flight palm springs to newark"; a round trip: "11/8 air india flight new york to delhi and back 11/30"). For event tickets (StubHub, Ticketmaster, SeatGeek, Vivid Seats, Eventbrite, AXS and the like), the date of the event (not of the order) as month/day, then the event (performer, show or teams), then the city (e.g. "3/14 bad bunny los angeles", "10/2 knicks vs celtics new york", "6/7 hamilton new york"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
       { role: 'user', content: `Purchase: $${amt} at ${t.store || t.raw} (bank text: ${t.raw}) on ${t.date}\nEmail from: ${email.from}\nSubject: ${email.subject}\n\n${text}` },
     ],
     max_tokens: 40,
@@ -399,8 +399,8 @@ function tidyItem(s) {
 // Unchecked purchases with no item, from the bank sync or imported from bank files. Recent ones get one
 // retry per day, since receipts can arrive late.
 const GMAIL_TODO = "FROM transactions WHERE item='' AND status!='ignored' AND amount>0 AND source IN ('simplefin','bank') AND (gmail_checked IS NULL OR (gmail_checked < date('now') AND date >= date('now','-5 days')))";
-// Store orders first (Shopify "SP " charges, web shops, things and clothing), since their receipts say what was bought
-const GMAIL_ORDER = "ORDER BY (raw LIKE 'SP %' OR raw LIKE '%.com%' OR store LIKE '%.com%' OR tab='spaces') DESC, date DESC";
+// Tickets and travel first, then store orders (Shopify "SP " charges, web shops, things and clothing), since their receipts say what was bought
+const GMAIL_ORDER = "ORDER BY (raw LIKE '%stubhub%' OR raw LIKE '%ticketmaster%' OR raw LIKE '%seatgeek%' OR raw LIKE '%airline%' OR raw LIKE '%hotel%' OR raw LIKE '%airbnb%' OR raw LIKE '%booking.com%') DESC, (raw LIKE 'SP %' OR raw LIKE '%.com%' OR store LIKE '%.com%' OR tab='spaces') DESC, date DESC";
 
 // Items filled before the merchant rule existed are re-checked once: if no email from that
 // merchant has the amount, the item came from someone else's receipt and is cleared.
@@ -439,6 +439,14 @@ async function gmailRename(env, token) {
     for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
     await setSetting(env, 'gmail_flights_v1', '1');
   }
+  if (!(await getSetting(env, 'gmail_flights_v2'))) {
+    // flights named "11/8 flight jfk to del" get the airline and city names: "11/8 air india flight new york to delhi"
+    const { results } = await env.DB.prepare("SELECT id, store, raw, item FROM transactions WHERE item!='' AND source IN ('simplefin','bank') AND amount > 0").all();
+    const ids = results.filter((t) => isFlight(t) && /^\d{1,2}\/\d{1,2} flight /.test(t.item)).map((t) => t.id);
+    const st = ids.map((id) => env.DB.prepare("UPDATE transactions SET gmail_checked='rename' WHERE id=?").bind(id));
+    for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+    await setSetting(env, 'gmail_flights_v2', '1');
+  }
   const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='rename' LIMIT ${GMAIL_BATCH}`).all();
   const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), () => null)));
   const stmts = found.filter(Boolean).map(({ t, item }) => env.DB.prepare(
@@ -456,12 +464,22 @@ async function gmailRename(env, token) {
 // so several charges can't all be named after the same hotel.
 const STAY = /booking\.com|hotel|airbnb|expedia|agoda|hostel|vrbo|resort|marriott|hilton|hyatt|\bihg\b|motel|\binn\b/i;
 const isStay = (t) => STAY.test(`${t.store} ${t.raw}`) && !/taxi|car rental|flight|airline|airways/i.test(`${t.store} ${t.raw}`);
+const TICKET = /stubhub|ticketmaster|seatgeek|vivid ?seats|eventbrite|\baxs\b|live ?nation|dice\.fm|tixr|telecharge|todaytix|tickets?\.com/i;
+const isTicket = (t) => TICKET.test(`${t.store} ${t.raw}`);
+// how a booking is named and how far back its emails go: tickets are often bought weeks before, and the
+// order email may show a different total than the charge (fees, resale), so they're matched like stays
+const BOOKING = {
+  stay: { days: 180, subj: 'confirmed OR confirmation OR reservation OR booked OR receipt OR charged OR payment',
+    name: 'Name each stay as its check-in date as month/day, then the city, then the name of the place, in plain lowercase words (e.g. "11/8 new delhi ahuja residency").' },
+  ticket: { days: 90, subj: 'order OR confirmed OR confirmation OR tickets OR ticket OR receipt OR purchase OR payment',
+    name: 'Name each ticket order as the date of the event (not of the order) as month/day, then the event (performer, show or teams), then the city, in plain lowercase words (e.g. "3/14 bad bunny los angeles", "10/2 knicks vs celtics new york").' },
+};
 const STAY_GROUPS = 3; // each: 1 search + up to 10 emails + 1 AI call, so a run stays under 50 outside calls
 async function stayGroup(env, token, group, taken) {
-  const t0 = group[0];
+  const t0 = group[0], K = isTicket(t0) ? BOOKING.ticket : BOOKING.stay;
   const day = Date.parse(t0.date + 'T12:00:00Z') / 1000;
   const words = merchantWords(t0);
-  const q = `(${words.map((w) => `from:${w}`).join(' OR ')}) subject:(confirmed OR confirmation OR reservation OR booked OR receipt OR charged OR payment) after:${day - 180 * 86400} before:${day + 3 * 86400}`;
+  const q = `(${words.map((w) => `from:${w}`).join(' OR ')}) subject:(${K.subj}) after:${day - K.days * 86400} before:${day + 3 * 86400}`;
   const auth = { authorization: `Bearer ${token}` };
   const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=${encodeURIComponent(q)}`, { headers: auth });
   if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
@@ -477,7 +495,7 @@ async function stayGroup(env, token, group, taken) {
   if (!emails.length) return new Map();
   const out = await env.AI.run(GUESS_MODEL, {
     messages: [
-      { role: 'system', content: 'You match card charges to the booking emails they paid for. Several emails can be about the same booking (confirmation, reminder, receipt); a booking pays for one charge only, so never give two charges the same booking unless the emails clearly show separate rooms or bookings. Prices in the emails may be in another currency (convert roughly) or include taxes and fees: compare amounts approximately, the bigger charge going with the bigger booking. Name each stay as its check-in date as month/day, then the city, then the name of the place, in plain lowercase words (e.g. "11/8 new delhi ahuja residency"). Reply with only a JSON array, one object per charge you can match: [{"c":1,"e":2,"stay":"11/8 new delhi ahuja residency"}], where c is the charge number and e the email number. Leave out a charge if no booking clearly fits it. Reply [] if none fit.' },
+      { role: 'system', content: `You match card charges to the booking emails they paid for. Several emails can be about the same booking (confirmation, reminder, receipt); a booking pays for one charge only, so never give two charges the same booking unless the emails clearly show separate rooms or bookings. Prices in the emails may be in another currency (convert roughly) or include taxes and fees: compare amounts approximately, the bigger charge going with the bigger booking. ${K.name} Reply with only a JSON array, one object per charge you can match: [{"c":1,"e":2,"stay":"<the name>"}], where c is the charge number and e the email number. Leave out a charge if no booking clearly fits it. Reply [] if none fit.` },
       { role: 'user', content: `Charges from ${t0.store} (bank text: ${t0.raw}):\n${group.map((t, i) => `${i + 1}. $${dollars(t.amount)} on ${t.date}`).join('\n')}${taken.length ? `\n\nAlready matched to other charges, so not these: ${taken.join('; ')}` : ''}\n\n${emails.map((e, i) => `Email ${i + 1} (${e.date})\nSubject: ${e.subject}\n${e.text}`).join('\n\n---\n\n')}` },
     ],
     max_tokens: 40 * group.length + 60,
@@ -513,6 +531,12 @@ async function gmailStays(env, token) {
     const st = results.filter(isStay).map((t) => env.DB.prepare("UPDATE transactions SET gmail_checked='stay' WHERE id=?").bind(t.id));
     for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
     await setSetting(env, 'gmail_stays_v3', '1');
+  }
+  if (!(await getSetting(env, 'gmail_tickets_v1'))) { // ticket orders get named "3/14 bad bunny los angeles"; a name is only replaced when the order is found
+    const { results } = await env.DB.prepare("SELECT id, store, raw, item FROM transactions WHERE source IN ('simplefin','bank') AND amount > 0 AND status!='ignored'").all();
+    const st = results.filter((t) => isTicket(t) && !/^\d{1,2}\/\d{1,2}/.test(t.item)).map((t) => env.DB.prepare("UPDATE transactions SET gmail_checked='stay' WHERE id=?").bind(t.id));
+    for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+    await setSetting(env, 'gmail_tickets_v1', '1');
   }
   const { results: queued } = await env.DB.prepare("SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='stay' ORDER BY date DESC, amount DESC").all();
   if (!queued.length) return { checked: 0 };
@@ -554,7 +578,7 @@ async function gmailMatch(env) {
   const stmts = found.filter((f) => !f.err).map(({ t, item }) =>
     // a stay with no email found by amount gets a look through its booking emails next
     env.DB.prepare("UPDATE transactions SET item=CASE WHEN item='' THEN ? ELSE item END, gmail_checked=? WHERE id=?")
-      .bind(item || '', !item && isStay(t) ? 'stay' : new Date().toISOString().slice(0, 10), t.id));
+      .bind(item || '', !item && (isStay(t) || isTicket(t)) ? 'stay' : new Date().toISOString().slice(0, 10), t.id));
   if (stmts.length) await env.DB.batch(stmts);
   const left = await env.DB.prepare(`SELECT COUNT(*) n ${GMAIL_TODO}`).first();
   return { checked: stmts.length, filled: found.filter((f) => f.item).length, remaining: left.n, error: failed.length && !stmts.length ? failed[0].err : undefined };
