@@ -110,7 +110,7 @@ function fnv(str) {
 }
 
 async function aiGuess(env) {
-  const cats = [...(await categoryMap(env)).values()].filter((c) => c.tab !== 'income') // income categories are for money in only
+  const cats = [...(await categoryMap(env)).values()].filter((c) => c.tab !== 'income' && c.tab !== 'trips') // income categories are for money in, trip types for trips
     .sort((a, b) => a.tab.localeCompare(b.tab) || a.sort - b.sort);
   if (!cats.length) return { guessed: 0, asked: 0, remaining: 0 };
   const notes = await guessNotes(env);
@@ -595,7 +595,8 @@ async function matchPurchaseRefunds(env) {
   await env.DB.prepare(
     'UPDATE transactions SET refund_of=(SELECT r.tx_id FROM returns r WHERE r.refund_tx_id=transactions.id) WHERE refund_of IS NULL AND id IN (SELECT refund_tx_id FROM returns WHERE refund_tx_id IS NOT NULL)').run();
   const { results: credits } = await env.DB.prepare(
-    "SELECT id,date,store,raw,amount FROM transactions WHERE amount<0 AND refund_of IS NULL AND date>=date('now','-200 days') ORDER BY date").all();
+    // credits you tagged with a spending category already count against it, so they aren't matched to a purchase too
+    "SELECT id,date,store,raw,amount FROM transactions WHERE amount<0 AND refund_of IS NULL AND status!='confirmed' AND date>=date('now','-200 days') ORDER BY date").all();
   const todo = credits.filter((c) => !NOT_REFUND.test(`${c.store} ${c.raw}`));
   if (!todo.length) return;
   const { results: buys } = await env.DB.prepare(
@@ -783,14 +784,23 @@ Be concise: usually 1 or 2 takeaways, at most 3. Never pad.
 The most useful takeaway is usually a comparison inside one category: which stores and items felt worth it versus which felt like regret, with a clear call. Put the wins and the regrets of one category together in ONE takeaway; never give wins their own bullet and never give each store its own bullet. Small meh amounts are not worth mentioning.
 Be specific about what was bought: name the items, not just the store.
 Example, for a food tab where a bakery was loved and delivery was regretted:
-[{"h": "bakery pastries were worth it, late-night delivery wasn't: skip delivery to free up $120", "t": "6 delivery orders for $150 mostly rated regret; bakery $60, all worth it", "save": 120}]
+[{"h": "bakery pastries beat late-night delivery: skip delivery to free up $120", "t": "6 orders, $150, mostly regret, all after 10pm; pastries $60, every one worth it", "save": 120}]
 Each takeaway is an object {"h": headline, "t": detail, "save": number or 0}:
-- h: 8 to 18 lowercase words: what worked, what didn't, and the move.
-- t: 8 to 20 lowercase words of supporting numbers, items, stores, dates or ratings.
+- h: 6 to 14 lowercase words: what worked, what didn't, and the move.
+- t: 6 to 18 lowercase words that ADD to h: counts, amounts, dates, how often. Never repeat a store, item or phrase already in h; refer back with words like "those" or "the rest" instead. If h already says it all, t can be "".
 - save: the round dollar amount they could realistically free up (never more than the regret or meh spending behind it), also written in h; 0 when nothing to cut.
 Describe ratings accurately ("some" vs "mostly"). Frame savings as an opportunity, never blame. Round, easy numbers. Use only numbers, names, items and dates from the summary.
 Reply with only a JSON array of these objects.`;
 
+const INS_V = 2; // bump when the prompt changes, so saved insights are written again
+// cut at a word, never mid-word
+const clipWords = (x, n) => { x = String(x || '').trim(); return x.length <= n ? x : x.slice(0, n).replace(/\s+\S*$/, ''); };
+// the detail is left out when most of its words are already in the headline
+function dropRepeat(t, h) {
+  const words = (x) => String(x || '').toLowerCase().match(/[a-z0-9$.,]+/g)?.map((w) => w.replace(/[.,]+$/, '')).filter((w) => w.length > 2 && !/^(and|the|for|but|were|was|all|with)$/.test(w)) || [];
+  const hw = new Set(words(h)), tw = words(t);
+  return tw.length && tw.filter((w) => hw.has(w)).length / tw.length >= 0.5 ? '' : t;
+}
 // their votes on earlier insights, so new ones lean toward what helped
 function insightsFeedback(fb) {
   const up = fb.filter((x) => x.vote > 0).slice(-8), down = fb.filter((x) => x.vote < 0).slice(-8);
@@ -858,10 +868,10 @@ async function api(req, env, url, ctx) {
     const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
     await matchPurchaseRefunds(env);
     await matchVenmo(env);
-    const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date, done FROM trips ORDER BY start_date DESC, id DESC').all()).results;
+    const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date, done, rating, category_id FROM trips ORDER BY start_date DESC, id DESC').all()).results;
     const venmo = (await env.DB.prepare("SELECT gmail_id id, date, name, amount, note, tx_id FROM venmo WHERE dir='in' AND date>=date('now','-400 days') ORDER BY date DESC").all()).results;
     // money in (credits that aren't matched refunds); the app leaves out card payments and transfers
-    const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.raw, -t.amount amount, t.account_id, t.category_id, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
+    const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.item, t.raw, -t.amount amount, t.account_id, t.category_id, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
     return json({ incoming, categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
   }
 
@@ -1000,17 +1010,23 @@ async function api(req, env, url, ctx) {
     const name = String(body.name || '').trim().slice(0, 80);
     if (!name || !isDate(body.start_date) || !isDate(body.end_date)) return bad('Need a name and both dates');
     const [a, b] = [body.start_date, body.end_date].sort();
-    const r = await env.DB.prepare('INSERT INTO trips(name,start_date,end_date) VALUES(?,?,?) RETURNING id').bind(name, a, b).first();
+    const r = await env.DB.prepare('INSERT INTO trips(name,start_date,end_date,category_id) VALUES(?,?,?,?) RETURNING id').bind(name, a, b, Number(body.category_id) || null).first();
     return json({ id: r.id });
   }
   if ((m = path.match(/^\/trips\/(\d+)$/)) && method === 'PATCH') {
     const name = String(body.name || '').trim().slice(0, 80);
     if (!name || !isDate(body.start_date) || !isDate(body.end_date)) return bad('Need a name and both dates');
     const [a, b] = [body.start_date, body.end_date].sort();
-    await env.DB.prepare('UPDATE trips SET name=?, start_date=?, end_date=? WHERE id=?').bind(name, a, b, Number(m[1])).run();
+    await env.DB.prepare('UPDATE trips SET name=?, start_date=?, end_date=?, category_id=? WHERE id=?').bind(name, a, b, Number(body.category_id) || null, Number(m[1])).run();
     return json({ ok: true });
   }
   // complete: the trip is over and done with, so it's no longer offered when logging or sorting purchases
+  if ((m = path.match(/^\/trips\/(\d+)\/rating$/)) && method === 'POST') {
+    const r = body.rating == null ? null : Number(body.rating);
+    if (r != null && ![0, 1, 2, 3].includes(r)) return bad('Rating is 0 to 3');
+    await env.DB.prepare('UPDATE trips SET rating=? WHERE id=?').bind(r, Number(m[1])).run();
+    return json({ ok: true });
+  }
   if ((m = path.match(/^\/trips\/(\d+)\/done$/)) && method === 'POST') {
     await env.DB.prepare('UPDATE trips SET done=? WHERE id=?').bind(body.done ? 1 : 0, Number(m[1])).run();
     return json({ ok: true });
@@ -1024,7 +1040,7 @@ async function api(req, env, url, ctx) {
     return json({ ok: true });
   }
   if (path === '/categories' && method === 'POST') {
-    if (![...TABS, 'income'].includes(body.tab) || !String(body.name || '').trim()) return bad('Need a tab and a name');
+    if (![...TABS, 'trips', 'income'].includes(body.tab) || !String(body.name || '').trim()) return bad('Need a tab and a name');
     const r = await env.DB.prepare('INSERT INTO categories(tab,name,sort) VALUES(?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM categories WHERE tab=?)) RETURNING *')
       .bind(body.tab, body.name.trim().toLowerCase(), body.tab).first();
     return json(r);
@@ -1060,6 +1076,7 @@ async function api(req, env, url, ctx) {
     const id = Number(m[1]);
     await env.DB.batch([
       env.DB.prepare('UPDATE transactions SET category_id=NULL WHERE category_id=?').bind(id),
+      env.DB.prepare('UPDATE trips SET category_id=NULL WHERE category_id=?').bind(id),
       env.DB.prepare('DELETE FROM categories WHERE id=?').bind(id),
     ]);
     return json({ ok: true });
@@ -1144,7 +1161,7 @@ async function api(req, env, url, ctx) {
     const feedback = JSON.parse((await getSetting(env, 'insights_feedback')) || '[]');
     // a vote on this tab since these were written means: write new ones on the next load
     const votedAfter = old && feedback.some((x) => x.tab === tab && x.at > (old.at || 0));
-    if (old && old.hash === hash && !body.force && !votedAfter) return json({ bullets: old.bullets, cached: true });
+    if (old && old.hash === hash && old.v === INS_V && !body.force && !votedAfter) return json({ bullets: old.bullets, cached: true });
     const out = await env.AI.run(GUESS_MODEL, {
       messages: [
         { role: 'system', content: INSIGHTS_PROMPT + insightsFeedback(feedback) },
@@ -1157,8 +1174,8 @@ async function api(req, env, url, ctx) {
     let bullets = [];
     try { bullets = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('insights parse', ans.slice(0, 200)); }
     const clip = (x, n) => String(x || '').trim().replace(/\.$/, '').slice(0, n);
-    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 160), t: clip(b.t, 240), save: Math.max(0, Math.round(Number(String(b.save ?? 0).replace(/[^0-9.]/g, '')) || 0)) } : null)).filter((b) => b && b.h && b.t).slice(0, 3);
-    if (bullets.length) await setSetting(env, key, JSON.stringify({ hash, bullets, at: Date.now() }));
+    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clipWords(b.h, 140), t: dropRepeat(clipWords(b.t, 200), b.h), save: Math.max(0, Math.round(Number(String(b.save ?? 0).replace(/[^0-9.]/g, '')) || 0)) } : null)).filter((b) => b && b.h).slice(0, 3);
+    if (bullets.length) await setSetting(env, key, JSON.stringify({ hash, bullets, at: Date.now(), v: INS_V }));
     return json({ bullets });
   }
   if (path === '/guess' && method === 'POST') {

@@ -113,7 +113,7 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view && localStorage.view !== 'returns' ? localStorage.view : 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: false };
+const S = { data: null, view: localStorage.view && localStorage.view !== 'returns' ? localStorage.view : 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', '3mo', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: false };
 const cats = () => S.data.categories;
 // the chip picked on each tab is remembered, e.g. food stays selected on moments
 const savedCats = () => { try { return JSON.parse(localStorage.cats || '{}'); } catch { return {}; } };
@@ -127,6 +127,7 @@ const catsFor = (tab) => cats().filter((c) => c.tab === tab);
 function inPeriod(d) {
   if (S.mode === 'all') return true;
   const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)) - 1;
+  if (S.mode === '3mo') { const k = y * 12 + m, end = S.y * 12 + S.m; return k <= end && k > end - 3; }
   return S.mode === 'year' ? y === S.y : y === S.y && m === S.m;
 }
 // amtIn(t, ...) is the purchase's amount if it falls in that period, else 0; amt(t) uses the period on screen
@@ -134,21 +135,30 @@ const mIdx = (d) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7)) - 1;
 function amtIn(t, mode, y, m) {
   if (mode === 'all') return t.amount;
   const k = mIdx(t.date);
-  return (mode === 'year' ? Math.floor(k / 12) === y : k === y * 12 + m) ? t.amount : 0;
+  // 3 months: the month picked and the two before it
+  return (mode === 'year' ? Math.floor(k / 12) === y : mode === '3mo' ? k <= y * 12 + m && k > y * 12 + m - 3 : k === y * 12 + m) ? t.amount : 0;
 }
 const amt = (t) => amtIn(t, S.mode, S.y, S.m);
 const inView = (t) => amt(t) !== 0 || (t.amount === 0 && inPeriod(t.date));
 // the period before the one on screen, for comparisons
-const prevPeriod = () => (S.mode === 'year' ? { y: S.y - 1, m: S.m, label: String(S.y - 1) } : S.mode === 'month' ? { y: S.m ? S.y : S.y - 1, m: S.m ? S.m - 1 : 11, label: MONTHS[S.m ? S.m - 1 : 11] } : null);
+const prevPeriod = () => (S.mode === 'year' ? { y: S.y - 1, m: S.m, label: String(S.y - 1) }
+  : S.mode === '3mo' ? (() => { const k = S.y * 12 + S.m - 3; return { y: Math.floor(k / 12), m: k % 12, label: threeLabel(Math.floor(k / 12), k % 12) }; })()
+  : S.mode === 'month' ? { y: S.m ? S.y : S.y - 1, m: S.m ? S.m - 1 : 11, label: MONTHS[S.m ? S.m - 1 : 11] } : null);
 const hiddenCat = () => false; // hiding is per tab now
 // a purchase on a trip counts toward the trip only, not its category or tab, so it isn't counted twice
 const onTrip = (t) => !!(t.trip_id && tripById(t.trip_id));
 
+// "Oct–Dec 2026", or "Nov 2026–Jan 2027" across a new year
+function threeLabel(y, m) {
+  const k = y * 12 + m - 2, y0 = Math.floor(k / 12), m0 = k % 12;
+  return y0 === y ? `${MONTHS[m0]}–${MONTHS[m]} ${y}` : `${MONTHS[m0]} ${y0}–${MONTHS[m]} ${y}`;
+}
 function periodLabel() {
-  return S.mode === 'all' ? 'all time' : S.mode === 'year' ? String(S.y) : `${MONTHS[S.m]} ${S.y}`;
+  return S.mode === 'all' ? 'all time' : S.mode === 'year' ? String(S.y) : S.mode === '3mo' ? threeLabel(S.y, S.m) : `${MONTHS[S.m]} ${S.y}`;
 }
 function step(dir) {
   if (S.mode === 'year') S.y += dir;
+  else if (S.mode === '3mo') { const k = S.y * 12 + S.m + dir * 3; S.y = Math.floor(k / 12); S.m = k % 12; }
   else if (S.mode === 'month') { S.m += dir; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; } }
   render();
 }
@@ -160,6 +170,7 @@ const outOfLog = (t) => bankRefunded(t);
 // What a purchase cost you: the charge, less refunds, and only your share when you paid for friends.
 // t.paid keeps the charge itself; t.amount is what totals and rows use.
 function mine(t) {
+  if (t.paid < 0) return t.paid; // money back tagged with a spending category: takes that much off it
   let v = t.paid - (t.refunded || 0);
   if (t.my_share != null) v = Math.min(t.my_share, v);
   return Math.max(0, v);
@@ -408,9 +419,20 @@ function tripPicker(list, selected) {
   return `<div class="cg tripcg"><div class="cg-h">trip</div><div class="seg">
     ${list.map((tr) => `<button type="button" data-trip="${tr.id}" class="${selected === tr.id ? 'on' : ''}">${esc(tr.name)}</button>`).join('')}</div></div>`;
 }
+// trip types are the trips tab's categories; with none picked, a week or more reads as a big trip
+const guessTripType = (x) => {
+  const ts = catsFor('trips');
+  if (!ts.length || !x.start_date) return null;
+  const big = ts.find((c) => /big|long|far/i.test(c.name)), small = ts.find((c) => /small|short|near|weekend/i.test(c.name));
+  return tripDays({ start_date: x.start_date, end_date: x.end_date || x.start_date }) >= 7 ? big || null : small || null;
+};
+const tripType = (x) => catById(x.category_id) || null;
+const tripDays = (x) => Math.round((Date.parse(x.end_date) - Date.parse(x.start_date)) / 864e5) + 1;
+const tripRate = (x) => (x.rating != null ? `<span class="rate r${x.rating}" title="${RATINGS[x.rating][1]}">${x.rating}</span>` : '');
 function viewTrips() {
-  const trips = S.data.trips || [];
   const tr = S.trip && tripById(S.trip);
+  // a trip shows for the period when any of it falls inside
+  const trips = (S.data.trips || []).filter((x) => inPeriod(x.start_date) || inPeriod(x.end_date));
   if (!tr) {
     const card = (x) => {
       const rows = tripTx(x.id);
@@ -418,20 +440,38 @@ function viewTrips() {
       const pend = rows.filter((t) => t.status === 'pending').length;
       return `<button class="tripcard ${x.done ? 'done' : ''}" data-act="trip" data-id="${x.id}">
         <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${tripDates(x)} · ${rows.length} purchase${rows.length === 1 ? '' : 's'}${pend ? ` · ${pend} to review` : ''}</span></span>
-        <span class="amount num">${show(total)}</span></button>`;
+        <span class="amount num">${show(total)}</span>${tripRate(x)}</button>`;
     };
     // current and upcoming first, soonest at the top; trips that are over (or marked complete) below, latest first
     const past = (x) => x.done || x.end_date < today();
-    const ahead = trips.filter((x) => !past(x)).sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id - b.id);
-    const before = trips.filter(past).sort((a, b) => b.end_date.localeCompare(a.end_date) || b.id - a.id);
+    const types = catsFor('trips');
+    const totalOf = (list) => list.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
+    const ofType = (id) => trips.filter((x) => (id === 'none' ? !tripType(x) : x.category_id === id));
+    const chips = types.length ? `<div class="chips subtabs" role="tablist" aria-label="Trip types">
+      <button class="chip ${S.cat == null ? 'on' : ''}" role="tab" aria-selected="${S.cat == null}" data-act="cat" data-c="">all<span class="amt num">${show(totalOf(trips))}</span></button>
+      ${types.map((c) => `<button class="chip ${S.cat === c.id ? 'on' : ''}" role="tab" aria-selected="${S.cat === c.id}" data-act="cat" data-c="${c.id}">${esc(c.name)}<span class="amt num">${show(totalOf(ofType(c.id)))}</span></button>`).join('')}
+      ${ofType('none').length ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" role="tab" aria-selected="${S.cat === 'none'}" data-act="cat" data-c="none">other<span class="amt num">${show(totalOf(ofType('none')))}</span></button>` : ''}
+      <button class="chip add" data-act="addcat" data-tab="trips" aria-label="New trip type">+</button></div>` : '';
+    const shownTrips = S.cat == null ? trips : ofType(S.cat);
+    const ahead = shownTrips.filter((x) => !past(x)).sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id - b.id);
+    const before = shownTrips.filter(past).sort((a, b) => b.end_date.localeCompare(a.end_date) || b.id - a.id);
     const spent = (list) => list.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
     // two cards, headed like the months on other tabs
-    const group = (label, list) => (list.length ? `<div class="month-h"><span>${label}</span><span class="num">${spent(list) ? show(spent(list)) : ''}</span></div>
-      <div class="trips">${list.map(card).join('')}</div>` : '');
-    const cards = group('upcoming', ahead) + group('previous', before);
+    const group = (label, list, fn = card) => (list.length ? `<div class="month-h"><span>${label}</span><span class="num">${spent(list) ? show(spent(list)) : ''}</span></div>
+      <div class="trips">${list.map(fn).join('')}</div>` : '');
+    // past trips: one line each (start month, length), a card per year
+    const short = (x) => {
+      const total = tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
+      return `<button class="tripcard short ${x.done ? 'done' : ''}" data-act="trip" data-id="${x.id}">
+        <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${MONTHS[Number(x.start_date.slice(5, 7)) - 1]} · ${tripDays(x)}d</span></span>
+        <span class="amount num">${show(total)}</span>${tripRate(x)}</button>`;
+    };
+    const years = [...new Set(before.map((x) => x.start_date.slice(0, 4)))];
+    const cards = group('upcoming', ahead) + years.map((y) => group(y, before.filter((x) => x.start_date.slice(0, 4) === y), short)).join('');
     const all = trips.reduce((a, x) => a + tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((b, t) => b + t.amount, 0), 0);
-    return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
+    return `<div class="top"><h1>${esc(TRIPS_TAB.label)}</h1><div class="row-flex">${periodBar()}${roundToggle()}</div></div>
       ${trips.length ? `<div class="summary"><div class="total num">${show(all)}<small>${TRIPS_TAB.hint ? esc(TRIPS_TAB.hint) + ' · ' : ''}across ${trips.length} trip${trips.length === 1 ? '' : 's'}</small></div>${(() => { const w = worthPct(trips.flatMap((x) => tripTx(x.id))); return w == null ? '' : `<div class="worth">${worthPill(w, true)}<small>worth it</small></div>`; })()}</div>` : ''}
+      ${chips}
       ${insightsBox('trips')}
       ${cards}
       <button class="btn ghost newtrip" data-act="newtrip">+ New trip</button>
@@ -441,7 +481,7 @@ function viewTrips() {
   const confirmed = rows.filter((t) => t.status === 'confirmed');
   const total = confirmed.reduce((a, t) => a + t.amount, 0);
   const pendingAmt = rows.filter((t) => t.status === 'pending').reduce((a, t) => a + t.amount, 0);
-  const days = Math.round((Date.parse(tr.end_date) - Date.parse(tr.start_date)) / 864e5) + 1;
+  const days = tripDays(tr);
   const byCat = new Map();
   for (const t of confirmed) byCat.set(t.category_id, (byCat.get(t.category_id) || 0) + t.amount);
   const cats = [...byCat].sort((a, b) => b[1] - a[1]);
@@ -452,6 +492,7 @@ function viewTrips() {
       <div class="total num">${show(total)}<small>${tripDates(tr)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
       <div class="worth">per day<b class="num">${show(Math.round(total / days))}</b></div>
     </div>
+    <div class="seg rating rate1 triprate" role="group" aria-label="the trip overall">${RATINGS.map(([v, l]) => `<button type="button" data-act="triprate" data-id="${tr.id}" data-v="${v}" class="r${v} ${String(tr.rating) === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${cats.length ? `<div class="chips">${cats.map(([id, amt]) => `<span class="chip">${esc(catById(id)?.name || 'other')}<span class="amt num">${show(amt)}</span></span>`).join('')}</div>` : ''}
     ${list.length ? `<div class="list">${list.map((t) => rowHtml(t, true)).join('')}</div>`
       : '<div class="empty">Nothing on this trip yet. Purchases that clearly belong to it (a flight, a hotel, a place there) are added by what was bought, not by date; to add anything else, open it and pick this trip.</div>'}`;
@@ -460,24 +501,34 @@ function viewTrips() {
 function openIncomeSheet(r) {
   const root = $('#sheet-root');
   const cs = catsFor('income');
-  root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
+  let refund = isRefundCat(catById(r.category_id));
+  const g = incGuess(r);
+  const draw = () => {
+    root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
     <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
-    <h2>${esc(r.store || r.raw || 'Deposit')}</h2>
-    <div class="sub">${shortDate(r.date)} · ${show(r.amount)}</div>
+    <h2>${esc(r.item || r.store || r.raw || 'Deposit')}</h2>
+    <div class="sub">${shortDate(r.date)} · ${show(r.amount)}${r.raw && r.raw !== r.store ? ` · ${esc(r.raw)}` : ''}</div>
     ${cs.length ? `<div class="cg"><div class="cg-h">category</div><div class="seg">
-      <button type="button" data-cat="" class="${catById(r.category_id) ? '' : 'on'}">none</button>
-      ${cs.map((c) => `<button type="button" data-cat="${c.id}" class="${r.category_id === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div></div>`
+      <button type="button" data-cat="" class="${catById(r.category_id) || refund ? '' : 'on'}">none</button>
+      ${cs.map((c) => `<button type="button" data-cat="${c.id}" class="${(refund ? isRefundCat(c) : r.category_id === c.id) ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div></div>`
       : '<div class="empty">Add a category with “+ category” first.</div>'}
+    ${refund ? `<div class="cg-h refund-h">takes it off which spending?${g?.refund ? ` <span class="muted">(${esc(g.cat.name)} like other ${esc(r.store || 'purchases')})</span>` : ''}</div>${catPicker(g?.refund ? g.cat.id : null)}` : ''}
   </div></div>`;
+  };
+  draw();
   const close = () => { root.innerHTML = ''; root.onclick = null; };
   root.onclick = async (e) => {
     const b = e.target.closest('button, .scrim');
     if (!b) return;
     if (b.classList.contains('scrim') && e.target !== b) return;
     if (b.dataset.act === 'close') return close();
+    if (b.dataset.newcat) { const c = await newCategory(b.dataset.newcat).catch((err) => { toast(err.message); return null; }); if (!c) return; b.dataset.cat = c.id; }
     if (b.dataset.cat == null) return;
-    const id = Number(b.dataset.cat) || null;
-    try { await api('/tx/' + r.id, { method: 'PATCH', body: { category_id: id } }); r.category_id = id; close(); render(); }
+    const c = catById(Number(b.dataset.cat)) || null;
+    // a refund: tag where it came off first (it stays here as a refund until then)
+    if (isRefundCat(c) && !refund) { refund = true; try { await api('/tx/' + r.id, { method: 'PATCH', body: { category_id: c.id } }); r.category_id = c.id; } catch (err) { toast(err.message); } return draw(); }
+    close();
+    try { await setIncCat(r, c); if (c && c.tab !== 'income') toast(`Refund · takes ${show(r.amount)} off ${c.name}`); }
     catch (err) { toast(err.message); }
   };
 }
@@ -491,6 +542,7 @@ function openTripSheet(tr) {
       <div><label class="f">start</label>${dayInput('t-start', tr?.start_date || today())}</div>
       <div><label class="f">end</label>${dayInput('t-end', tr?.end_date || '')}</div>
     </div>
+    <div class="cg"><div class="cg-h">type</div><div class="seg" id="t-type">${catsFor('trips').map((c) => `<button type="button" data-ttype="${c.id}" class="${tr?.category_id === c.id || (!tr && typeof S.cat === 'number' && S.cat === c.id) ? 'on' : ''}">${esc(c.name)}</button>`).join('')}<button type="button" data-newcat="trips" class="newcat" aria-label="New trip type">+</button></div></div>
     <div class="actions">
       <button class="btn" data-act="save">${tr ? 'Save' : 'Add trip'}</button>
       ${tr ? '<button class="btn danger" data-act="delete">Delete</button>' : ''}
@@ -503,11 +555,19 @@ function openTripSheet(tr) {
     if (!b) return;
     if (b.classList.contains('scrim') && e.target !== b) return;
     if (b.dataset.act === 'close') return close();
+    if (b.dataset.ttype) { const on = b.classList.contains('on'); $('#t-type').querySelectorAll('[data-ttype]').forEach((x) => x.classList.remove('on')); if (!on) b.classList.add('on'); return; }
+    if (b.dataset.newcat) {
+      const c = await newCategory('trips').catch((err) => { toast(err.message); return null; });
+      if (c) { $('#t-type').querySelectorAll('[data-ttype]').forEach((x) => x.classList.remove('on')); b.insertAdjacentHTML('beforebegin', `<button type="button" data-ttype="${c.id}" class="on">${esc(c.name)}</button>`); }
+      return;
+    }
     try {
       if (b.dataset.act === 'save') {
         const sd = parseDay($('#t-start').value), ed = parseDay($('#t-end').value);
         if (sd === null || ed === null) return toast('Dates should look like 11/3/2026');
+        const picked = Number($('#t-type [data-ttype].on')?.dataset.ttype) || null;
         const body = { name: $('#t-name').value.trim(), start_date: sd, end_date: ed || sd };
+        body.category_id = picked || guessTripType(body)?.id || null;
         if (!body.name) return toast('Give it a name');
         if (!body.start_date) return toast('Add a start date');
         if (body.end_date < body.start_date) return toast('End is before start');
@@ -553,12 +613,14 @@ function render() {
   if (on && (on.offsetLeft < bar.scrollLeft || on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = on.offsetLeft - 16;
 }
 
+const MODES = [['month', 'month'], ['3mo', '3 months'], ['year', 'year'], ['all', 'all time']];
 function periodBar() {
-  // month / year / all lives in settings now; the tab only keeps the ‹ period › stepper
-  if (S.mode === 'all') return '';
+  // the ‹ period › stepper, with month / 3 months / year / all time as a dropdown beside it
+  const pick = `<select class="modepick" data-act="modepick" aria-label="Period">${MODES.map(([v, l]) => `<option value="${v}" ${S.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  if (S.mode === 'all') return `<div class="period">${pick}</div>`;
   return `<div class="period"><button data-act="step" data-d="-1" aria-label="Previous">‹</button>
       <span class="label">${periodLabel()}</span>
-      <button data-act="step" data-d="1" aria-label="Next">›</button></div>`;
+      <button data-act="step" data-d="1" aria-label="Next">›</button>${pick}</div>`;
 }
 
 // ---------- ai insights (top of each spending tab) ----------
@@ -618,9 +680,9 @@ function insightSummary(tab) {
   if (S.mode === 'month') {
     const wk = byKey((t) => Math.min(4, Math.floor((Number(t.date.slice(8, 10)) - 1) / 7)));
     L.push(`By week: ${[0, 1, 2, 3, 4].filter((w) => w < 4 || wk.has(4)).map((w) => `${MONTHS[S.m].toLowerCase()} ${w * 7 + 1}-${w === 4 ? 'end' : w * 7 + 7} ${usd(wk.get(w)?.a || 0)} (${wk.get(w)?.c || 0})`).join('; ')}.`);
-  } else if (S.mode === 'year') {
-    const mo = byKey((t) => Number(t.date.slice(5, 7)) - 1);
-    L.push(`By month: ${[...mo].sort((a, b) => a[0] - b[0]).map(([m, v]) => `${MONTHS[m]} ${usd(v.a)} (${v.c})`).join('; ')}.`);
+  } else if (S.mode === 'year' || S.mode === '3mo') {
+    const mo = byKey((t) => mIdx(t.date));
+    L.push(`By month: ${[...mo].sort((a, b) => a[0] - b[0]).map(([m, v]) => `${MONTHS[m % 12]} ${usd(v.a)} (${v.c})`).join('; ')}.`);
   }
   const days = [...byKey((t) => t.date)].sort((a, b) => b[1].a - a[1].a).slice(0, 4).filter(([, v]) => v.a > 0);
   if (days.length) L.push(`Biggest days: ${days.map(([d, v]) => `${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date(d + 'T12:00').getDay()]} ${shortDate(d)} ${usd(v.a)} (${v.items.slice(0, 3).map((t) => t.item || t.store || t.raw).join(', ')})`).join('; ')}.`);
@@ -718,14 +780,54 @@ function viewTab(tab) {
 // payment or transfer, and anything credited to a card (an account with a balance owed).
 const NOT_INCOME = /payment|autopay|thank you|transfer|xfer|\bpmt\b|epay|from (sav|chk|checking|savings)/i;
 const isIncome = (r) => !NOT_INCOME.test(`${r.raw} ${r.store}`) && !(r.acct_balance != null && r.acct_balance < 0);
-const incomeRows = () => (S.data.incoming || []).filter(isIncome).map((r) => (r.tab ? r : Object.assign(r, { tab: 'income', paid: r.amount })));
-
-// a deposit, laid out like a purchase row; tap to pick its category
-const incRow = (t) => `<button class="row" data-act="openinc" data-id="${t.id}">
+// money back tagged with a spending category has moved to spending (as a refund), so it isn't income
+const movedToSpending = (r) => { const c = catById(r.category_id); return !!c && c.tab !== 'income'; };
+const incomeRows = () => (S.data.incoming || []).filter((r) => isIncome(r) && !movedToSpending(r)).map((r) => (r.tab ? r : Object.assign(r, { tab: 'income', paid: r.amount })));
+const incById = (id) => incomeRows().find((r) => r.id === id);
+// a purchase or a deposit, by id (rows on the income tab are deposits)
+const rowById = (id) => S.data.transactions.find((t) => t.id === id) || incById(id);
+const isRefundCat = (c) => !!c && c.tab === 'income' && /refund|return/i.test(c.name);
+const nameKey = (r) => String(r.store || r.raw || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+// Guesses for deposits, shown like purchase guesses until you accept them: an income category from earlier
+// deposits by the same name, and for a refund, the spending category of purchases from that store.
+function incGuess(r) {
+  const k = nameKey(r);
+  if (!k) return null;
+  const c = catById(r.category_id);
+  if (isRefundCat(c)) {
+    const buy = S.data.transactions.find((t) => t.status === 'confirmed' && t.paid > 0 && catById(t.category_id) && nameKey(t) === k);
+    return buy ? { cat: catById(buy.category_id), refund: true } : null;
+  }
+  if (c) return null;
+  const twin = (S.data.incoming || []).find((x) => x !== r && catById(x.category_id)?.tab === 'income' && nameKey(x) === k);
+  return twin ? { cat: catById(twin.category_id) } : null;
+}
+// a deposit, laid out like a purchase row: tap to pick its category, double-tap the name to rename it
+const incRow = (t) => {
+  const c = catById(t.category_id), g = incGuess(t);
+  const tag = g ? `<span class="tag guess">${g.refund ? 'refund · ' : ''}${esc(g.cat.name)}?</span>`
+    : isRefundCat(c) ? `<span class="tag e${c.id % 8}">${esc(c.name)}</span><span class="tag guess">which spending?</span>`
+    : c ? `<span class="tag e${c.id % 8}">${esc(c.name)}</span>` : '<span class="tag guess">needs a category</span>';
+  const title = t.item || t.store || t.raw || '—';
+  const sub = t.item ? t.store || t.raw : '';
+  return `<button class="row ${g || !c ? 'pending' : ''} ${S.focus === t.id ? 'kfocus' : ''}" data-act="open" data-id="${t.id}">
     <span class="d num">${shortDate(t.date)}</span>
-    <span class="main"><div class="store">${esc(t.store || t.raw || '—')}</div><div class="sub">${catById(t.category_id) ? esc(catById(t.category_id).name) : '<span class="tag">needs a category</span>'}</div></span>
-    <span class="right"><span class="amount num">${show(t.amount)}</span><span class="rate ghost" aria-hidden="true"></span></span>
+    <span class="main"><div class="store">${esc(title)}</div><div class="sub">${tag}${esc(sub)}</div></span>
+    <span class="right"><span class="amount num">${show(t.amount)}</span>${g ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Accept">✓</span>` : '<span class="rate ghost" aria-hidden="true"></span>'}</span>
   </button>`;
+};
+// accept a deposit's guess: an income category, or for a refund, moving it to that spending category
+async function acceptInc(r) {
+  const g = incGuess(r);
+  if (!g) return openIncomeSheet(r);
+  await setIncCat(r, g.cat);
+  toast(g.refund ? `Refund · takes ${show(r.amount)} off ${g.cat.name}` : `Saved · ${g.cat.name}`);
+}
+async function setIncCat(r, c) {
+  const body = !c ? { category_id: null } : c.tab === 'income' ? { category_id: c.id } : { category_id: c.id, tab: c.tab, status: 'confirmed' };
+  await api('/tx/' + r.id, { method: 'PATCH', body });
+  await load();
+}
 // deposits still to sort: no income category yet
 const incToReview = () => incomeRows().filter((r) => !catById(r.category_id));
 function viewIncome() {
@@ -766,7 +868,11 @@ function viewHome() {
   // every tab in the saved order, broken down by its categories (trips: by trip); parts with nothing now or before are left out
   const tRows = ALL_TABS.map((x) => {
     const rows = tabRows(x.id);
-    const parts = (x.id === 'trips'
+    const typeOf = (t) => tripType(tripById(t.trip_id) || {});
+    const parts = (x.id === 'trips' && catsFor('trips').length
+      ? [...catsFor('trips').map((c) => ({ name: c.name, act: `data-act="gocat" data-id="${c.id}"`, w: worthPct(rows.filter((t) => typeOf(t)?.id === c.id)), ...sums(rows.filter((t) => typeOf(t)?.id === c.id)) })),
+         { name: 'other', act: `data-act="gocat" data-tab="trips" data-id="none"`, ...sums(rows.filter((t) => !typeOf(t))) }]
+      : x.id === 'trips'
       ? (S.data.trips || []).map((tr) => ({ name: tr.name, act: `data-act="gotrip" data-id="${tr.id}"`, ...sums(rows.filter((t) => t.trip_id === tr.id)) }))
       : [...catsFor(x.id).map((c) => ({ name: c.name, act: `data-act="gocat" data-id="${c.id}"`, w: x.id === 'income' ? null : worthPct(rows.filter((t) => t.category_id === c.id)), ...sums(rows.filter((t) => t.category_id === c.id)) })),
          { name: 'other', act: `data-act="gocat" data-tab="${x.id}" data-id="none"`, ...sums(rows.filter((t) => t.category_id == null || !catById(t.category_id))) }])
@@ -898,7 +1004,7 @@ function acctLabel(a) {
 
 // swap a row's name for a text box; Enter or leaving the box saves, Escape cancels
 function editName(btn, id) {
-  const t = S.data.transactions.find((x) => x.id === id);
+  const t = rowById(id);
   if (!t) return;
   const field = t.item ? 'item' : 'store';
   const row = document.createElement('div');
@@ -944,7 +1050,7 @@ function rowHtml(t, showTab) {
   const back = t.my_share != null ? venmoFor(t.id).reduce((a, v) => a + v.amount, 0) : 0;
   const owed = t.my_share != null ? Math.max(0, t.paid - t.my_share) : 0;
   const money2 = (c) => money(c, true);
-  const sub = [t.item ? t.store || t.raw : '', trip ? `✈ ${trip.name}` : '',
+  const sub = [t.paid < 0 ? 'refund' : '', t.item ? t.store || t.raw : '', trip ? `✈ ${trip.name}` : '',
     t.refunded ? `refunded ${money2(t.refunded)}${t.refunded >= t.paid ? '' : ` of ${money2(t.paid)}`}` : '',
     t.my_share != null ? `split · paid ${money2(t.paid)} · ${back >= owed ? 'paid back ✓' : `${money2(back)} of ${money2(owed)} back`}` : '',
     t.note].filter(Boolean).join(' · ');
@@ -953,6 +1059,7 @@ function rowHtml(t, showTab) {
     ? `<span class="pick ${picked ? 'on' : ''}" aria-hidden="true">${picked ? '✓' : ''}</span>`
     : pending || tripGuess
     ? `<span class="confirm" data-act="confirm" data-id="${t.id}" role="button" aria-label="Confirm">✓</span>`
+    : t.paid < 0 ? '<span class="rate ghost" aria-hidden="true"></span>'
     : t.rating != null ? `<span class="rate r${t.rating}" title="${RATINGS[t.rating][1]}">${t.rating}</span>` : '<span class="rate none" title="not rated">·</span>';
   const meh = !pending && t.rating != null && t.rating <= 1;
   const onT = S.view !== 'trips' && onTrip(t);
@@ -973,7 +1080,7 @@ function viewSettings() {
     <div class="section">
       <h3>Show totals by</h3>
       <p>Applies to every tab. Use ‹ › on a tab to move between periods.</p>
-      <div class="modes">${['month', 'year', 'all'].map((m) => `<button data-act="mode" data-m="${m}" class="${S.mode === m ? 'on' : ''}">${m === 'all' ? 'all time' : m}</button>`).join('')}</div>
+      <div class="modes">${MODES.map(([m, l]) => `<button data-act="mode" data-m="${m}" class="${S.mode === m ? 'on' : ''}">${l}</button>`).join('')}</div>
     </div>
     <div class="section">
       <h3>Bank accounts</h3>
@@ -994,7 +1101,7 @@ function viewSettings() {
       <p>Rename each tab and the short description under its total.<br>
       <b>◎ Focus</b> marks a tab you want to keep an eye on: it gets a spot on the bottom bar, its own breakdown on home with how it compares to the last period, and a worth-it total. Tabs without it are in the ☰ menu; their spending still counts everywhere.<br>
       ↑ ↓ next to a tab moves it on the bottom bar, menu and home.<br>
-      For each category: ↑ ↓ to reorder its chips (home lists them in this order too), move it to another tab, or remove it (its purchases stay, uncategorized). Trips has no categories: purchases go on a trip when you pick it, or when the AI sees they clearly belong (a flight, a hotel, a place there), and count there instead of in their own tab.</p>
+      For each category: ↑ ↓ to reorder its chips (home lists them in this order too), move it to another tab, or remove it (its purchases stay, uncategorized). Trips' categories are trip types (big trips, small trips…), picked on each trip. Purchases go on a trip when you pick it, or when the AI sees they clearly belong (a flight, a hotel, a place there), and count there instead of in their own tab.</p>
       ${ALL_TABS.map((t, ti) => `<div class="tabedit">
           <input class="input" value="${esc(t.label)}" data-act="renametab" data-tab="${t.id}" data-f="label" maxlength="24" aria-label="Tab name">
           <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description"></div>
@@ -1003,12 +1110,12 @@ function viewSettings() {
           <button class="mv" data-act="tabup" data-tab="${t.id}" ${ti ? '' : 'disabled'} aria-label="Move ${esc(t.label)} up">↑</button>
           <button class="mv" data-act="tabdown" data-tab="${t.id}" ${ti < ALL_TABS.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(t.label)} down">↓</button>
         </div>
-        ${t.id === 'trips' ? '' : catsFor(t.id).map((c, i, arr) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
+        ${catsFor(t.id).map((c, i, arr) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
           <button class="mv" data-act="catup" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(c.name)} up">↑</button>
           <button class="mv" data-act="catdown" data-id="${c.id}" ${i < arr.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(c.name)} down">↓</button>
-          ${t.id === 'income' ? '' : `<select class="input cattab" data-act="cattab" data-id="${c.id}" aria-label="Group for ${esc(c.name)}">${TABS.map((x) => `<option value="${x.id}" ${x.id === c.tab ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`}
+          ${t.id === 'income' || t.id === 'trips' ? '' : `<select class="input cattab" data-act="cattab" data-id="${c.id}" aria-label="Group for ${esc(c.name)}">${TABS.map((x) => `<option value="${x.id}" ${x.id === c.tab ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`}
           <button class="x" data-act="delcat" data-id="${c.id}" aria-label="Remove ${esc(c.name)}">×</button></div>`).join('')}
-        ${t.id === 'trips' ? '' : `<button class="chip add" data-act="addcat" data-tab="${t.id}">+ add</button>`}`).join('')}
+        <button class="chip add" data-act="addcat" data-tab="${t.id}">+ add</button>`).join('')}
     </div>
     <div class="section">
       <h3>Import from your bank</h3>
@@ -1050,6 +1157,7 @@ function openSheet(t) {
     : { ...t, amount: (t.paid / 100).toFixed(2), share: t.my_share == null ? '' : (t.my_share / 100).toFixed(2), split: t.my_share != null, tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
   // refunded by hand = a refund row on the purchase (like one found in the bank); only those can be switched off here
   const manualOn = !!t?.manual_refund;
+  const refundRow = !!t && t.paid < 0; // money back tagged with a spending category
   const autoRefund = !manualOn && !!(t && bankRefunded(t));
   f.refundedOn = autoRefund || manualOn;
   if (!isNew && t.trip_id && !t.trip_set) f.tripSet = true; // saving keeps the guessed trip, unless you tap it off
@@ -1066,7 +1174,7 @@ function openSheet(t) {
       <h2>${isNew ? 'Log a purchase' : pending ? 'Review' : 'Edit'}</h2>
       ${t?.raw ? `<div class="rawdesc">${esc(t.raw)}</div>` : ''}
       <div class="amtrow">
-        <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
+        <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? (refundRow ? '−$' : '$') + esc(String(f.amount).replace('-', '')) : ''}">
         <input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?" aria-label="item">
       </div>
       ${catPicker(f.category_id)}
@@ -1092,6 +1200,7 @@ function openSheet(t) {
       <div class="actions">
         <button class="btn" data-act="save">${isNew ? 'Log it' : pending ? 'Confirm' : 'Save'}</button>
         ${pending ? '<button class="btn ghost" data-act="skip" title="Transfers, card payments, etc.">Not spending</button>' : ''}
+        ${refundRow ? '<button class="btn ghost" data-act="toincome" title="Count it as money in again">Back to income</button>' : ''}
         ${!isNew && !pending ? '<button class="btn danger" data-act="delete">Delete</button>' : ''}
       </div>
     </div></div>`;
@@ -1127,7 +1236,8 @@ function openSheet(t) {
     }
     try {
       if (b.dataset.act === 'save') {
-        const amount = Math.round(parseFloat(f.amount) * 100);
+        let amount = Math.round(parseFloat(f.amount) * 100);
+        if (refundRow) amount = -Math.abs(amount); // money back stays money back
         if (!amount && amount !== 0 || Number.isNaN(amount)) return toast('Add an amount');
         if (f.badDate) return toast('Date should look like 11/3/2026');
         if (!f.date) return toast('Add a date');
@@ -1149,6 +1259,11 @@ function openSheet(t) {
           if (!autoRefund && id && f.refundedOn !== manualOn) await api(`/tx/${id}/refund`, { body: { on: f.refundedOn } });
           toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');
         });
+      } else if (b.dataset.act === 'toincome') {
+        const rc = catsFor('income').find(isRefundCat);
+        t.status = 'ignored';
+        S.data.transactions = S.data.transactions.filter((x) => x !== t);
+        saveInBackground(async () => { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored', category_id: rc ? rc.id : null } }); toast('Back in income'); });
       } else if (b.dataset.act === 'skip') {
         t.status = 'ignored';
         saveInBackground(async () => { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } }); toast('Hidden · will skip ones like it'); });
@@ -1406,7 +1521,7 @@ document.addEventListener('click', async (e) => {
     if (a === 'gotrip') { S.view = 'trips'; localStorage.view = 'trips'; S.trip = Number(el.dataset.id); S.sel = null; render(); window.scrollTo(0, 0); return; }
     if (a === 'gocat') {
       const c = catById(Number(el.dataset.id)), tab = c ? c.tab : el.dataset.tab; if (!tab) return;
-      S.view = tab; localStorage.view = tab; S.cat = c ? c.id : 'none'; localStorage.cats = JSON.stringify({ ...savedCats(), [tab]: S.cat });
+      S.view = tab; localStorage.view = tab; S.cat = c ? c.id : 'none'; if (tab === 'trips') S.trip = null; localStorage.cats = JSON.stringify({ ...savedCats(), [tab]: S.cat });
       S.sel = null; render(); window.scrollTo(0, 0); return;
     }
     if (a === 'newtrip') { openTripSheet(null); return; }
@@ -1418,6 +1533,12 @@ document.addEventListener('click', async (e) => {
       return;
     }
     if (a === 'openinc') { const r = incomeRows().find((x) => x.id === Number(el.dataset.id)); if (r) openIncomeSheet(r); return; }
+    if (a === 'triprate') {
+      const tr = tripById(Number(el.dataset.id)); if (!tr) return;
+      const v = Number(el.dataset.v); tr.rating = tr.rating === v ? null : v; render();
+      try { await api(`/trips/${tr.id}/rating`, { body: { rating: tr.rating } }); } catch (err) { toast(err.message); await load(); }
+      return;
+    }
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
     if (a === 'menu') { S.menu = !S.menu; render(); }
     else if (a === 'menuclose') { S.menu = false; render(); }
@@ -1456,7 +1577,7 @@ document.addEventListener('click', async (e) => {
     else if (a === 'open') {
       const id = Number(el.dataset.id);
       setFocus(id, visibleIds(), !!S.focus); // remembered for the arrows; highlighted only if you were using them
-      const open = () => openSheet(S.data.transactions.find((t) => t.id === id));
+      const open = () => (S.data.transactions.find((t) => t.id === id) ? openSheet(S.data.transactions.find((t) => t.id === id)) : incById(id) && openIncomeSheet(incById(id)));
       // a double click / double tap on the name edits it in place; a single one still opens the sheet (after a short wait)
       if (!e.target.closest('.store')) open();
       else if (S.nameTap?.id === id) { clearTimeout(S.nameTap.timer); S.nameTap = null; editName(el, id); }
@@ -1465,6 +1586,7 @@ document.addEventListener('click', async (e) => {
     else if (a === 'confirm') {
       e.stopPropagation();
       const t = S.data.transactions.find((x) => x.id === Number(el.dataset.id));
+      if (!t) { const r = incById(Number(el.dataset.id)); if (r) await acceptInc(r); return; }
       const tg = t.trip_id && !t.trip_set ? { trip_id: t.trip_id } : {}; // ✓ also keeps a guessed trip
       if (t.status !== 'pending') { await api('/tx/' + t.id, { method: 'PATCH', body: tg }); toast(`On ${tripById(t.trip_id)?.name || 'trip'}`); }
       else if (t.skip_suggested) { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } }); toast('Hidden'); }
@@ -1548,6 +1670,7 @@ document.addEventListener('click', async (e) => {
   } catch (err) { if (err.message !== 'signed out') toast(err.message); render(); if (S.view === 'settings') fillImportCats(); }
 });
 document.addEventListener('change', async (e) => {
+  if (e.target.dataset.act === 'modepick') { S.mode = e.target.value; localStorage.mode = S.mode; render(); return; }
   if (e.target.id === 'imp-tab') fillImportCats();
   if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
   if (e.target.id === 'bimp-file' && e.target.files[0]) runBankImport([...e.target.files]);
@@ -1638,6 +1761,12 @@ document.addEventListener('keydown', async (e) => {
     setFocus(ids[i], ids); render(); scrollToFocus(); return;
   }
   const t = S.data.transactions.find((x) => x.id === S.focus);
+  const dep = !t && incById(S.focus);
+  if (dep) { // a deposit: Enter accepts its guess (or opens it), e opens it; there's nothing to rate
+    if (/^[0-3]$/.test(e.key)) return;
+    try { if (e.key === 'Enter' && incGuess(dep)) { await acceptInc(dep); focusNext(dep.id, i); } else openIncomeSheet(dep); } catch (err) { toast(err.message); }
+    return;
+  }
   if (!t) return;
   try {
     if (/^[0-3]$/.test(e.key)) {

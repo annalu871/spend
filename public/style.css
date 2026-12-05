@@ -369,6 +369,15 @@ details.inlist summary .muted { font-size: 13px; }
 .trow.empty-row .tname { color: var(--faint); font-style: italic; }
 /* income rows: category picked inline */
 .tripcard.done { opacity: .6; }
+.tag.guess { background: transparent; border: 1px dashed var(--faint); color: var(--muted); }
+.refund-h { margin: 14px 0 4px; }
+.refund-h .muted { color: var(--muted); font-weight: 400; }
+.trips .tripcard.short { padding: 7px 14px; }
+.tripcard.short .main { flex-direction: row; align-items: baseline; gap: 8px; }
+.tripcard.short .store { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tripcard.short .sub { white-space: nowrap; }
+.tripcard .rate { flex: none; width: 20px; height: 20px; font-size: 11px; }
+.seg.rating.triprate { margin: 4px 0 14px; }
 .rate.ghost { visibility: hidden; } /* keeps income rows the same size as rated ones */
 
 /* home: reorder tabs */
@@ -522,3 +531,9 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .summary .worth { order: 2; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .summary .worth small { font-size: 11px; color: var(--muted); }
 .tamt .wpill { margin-right: 8px; }
+/* month / 3 months / year / all time, beside the ‹ period › stepper */
+.modepick { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px;
+  padding: 6px 18px 6px 8px; border-radius: 8px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 8px center, right 4px center; background-size: 4px 4px; background-repeat: no-repeat; }
+.modepick:hover { background-color: var(--line); }
