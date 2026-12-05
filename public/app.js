@@ -109,7 +109,7 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view && localStorage.view !== 'returns' ? localStorage.view : 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: localStorage.min20 === '1' };
+const S = { data: null, view: localStorage.view && localStorage.view !== 'returns' ? localStorage.view : 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: false };
 const cats = () => S.data.categories;
 // the chip picked on each tab is remembered, e.g. food stays selected on moments
 const savedCats = () => { try { return JSON.parse(localStorage.cats || '{}'); } catch { return {}; } };
@@ -533,7 +533,7 @@ function render() {
 function periodBar() {
   // month / year / all lives in settings now; the tab only keeps the ‹ period › stepper
   if (S.mode === 'all') return '';
-  return `<div class="row-flex" style="margin:-8px 0 6px -8px">
+  return `<div class="periodrow">
     <div class="period"><button data-act="step" data-d="-1" aria-label="Previous">‹</button>
       <span class="label">${periodLabel()}</span>
       <button data-act="step" data-d="1" aria-label="Next">›</button></div>
@@ -645,7 +645,6 @@ function viewTab(tab) {
     ${periodBar()}
     <div class="summary">
       <div class="total num">${show(total)}<small>${esc(meta.hint)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}${hiddenAmt ? ` · ${show(hiddenAmt)} hidden` : ''}${tripAmt ? ` · ${show(tripAmt)} on trips` : ''}</small></div>
-      ${worthBox(confirmed, [tab])}
     </div>
     <div class="chips">
       <button class="chip ${S.cat == null ? 'on' : ''}" data-act="cat" data-c="">all</button>
@@ -750,19 +749,6 @@ function viewHome() {
     </div>`;
 }
 
-// "worth it": of the money on purchases you've rated, the share rated good or worth it (2-3).
-// Unrated purchases don't count either way. Only for focus tabs: shown on a focus tab (or "all"
-// when any tab is a focus), counting only those tabs.
-function worthBox(rows, tabs) {
-  const tg = tabs.filter(tabFocus);
-  if (!tg.length) return '';
-  const inFocus = (t) => (onTrip(t) ? tg.includes('trips') : tg.includes(t.tab));
-  const rated = rows.filter((t) => t.rating != null && inFocus(t));
-  const all = rated.reduce((a, t) => a + Math.max(0, amt(t)), 0);
-  const good = rated.filter((t) => t.rating >= 2).reduce((a, t) => a + Math.max(0, amt(t)), 0);
-  return `<div class="worth" title="of the money on purchases you've rated">worth it<b class="num">${all ? `${Math.round((good / all) * 100)}%` : '—'}</b></div>`;
-}
-
 // every purchase in the period, across tabs, refunds included
 function viewAll() {
   const all = S.data.transactions.filter(inView);
@@ -775,7 +761,6 @@ function viewAll() {
     ${periodBar()}
     <div class="summary">
       <div class="total num">${show(total)}<small>${all.length} purchase${all.length === 1 ? '' : 's'}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
-      ${worthBox(confirmed, ALL_TABS.map((x) => x.id))}
     </div>
     ${acceptBanner(shown)}
     ${all.length ? sortBar() + (shown.length ? sortedList(shown, true) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">Nothing here for ${periodLabel()}.</div>`}`;
@@ -789,7 +774,7 @@ function acceptBanner(rows) {
 
 const SORTS = [['new', 'newest'], ['cost', 'highest cost'], ['worth', 'most worth it']];
 function sortBar() {
-  return `<div class="sortbar">${SORTS.map(([v, l]) => `<button class="${S.sort === v ? 'on' : ''}" data-act="sort" data-s="${v}">${l}</button>`).join('')}<button class="min ${S.min20 ? 'on' : ''}" data-act="min20" aria-pressed="${S.min20}">$20+ only</button></div>`;
+  return `<div class="sortbar">${SORTS.map(([v, l]) => `<button class="${S.sort === v ? 'on' : ''}" data-act="sort" data-s="${v}">${l}</button>`).join('')}</div>`;
 }
 function sortedList(list, showTab = false) {
   const newest = (a, b) => b.date.localeCompare(a.date) || b.id - a.id;
