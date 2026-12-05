@@ -317,7 +317,7 @@ function openBulkSheet(ids) {
       <div class="grab"></div>
       <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
       ${catPicker(f.category_id)}
-      ${openTrips().length ? `<div class="bulktrip">${tripPicker(tripsNear(today(), -1).slice(0, 8), -1).replace(/<button[^>]*data-trip="0"[^>]*>none<\/button>/, '')}</div>` : ''}
+      ${openTrips().length ? `<div class="bulktrip">${tripPicker(tripsNear(today(), -1).slice(0, 8), -1)}</div>` : ''}
       <div class="actions rm">
         <button class="btn ghost" data-act="untag" ${tagged ? '' : 'disabled'}>Remove tag</button>
         <button class="btn ghost" data-act="untrip" ${onTrip ? '' : 'disabled'}>Remove trip</button>
@@ -376,7 +376,6 @@ const tripsNear = (date, cur) => (S.data.trips || []).filter((tr) => tr.id === c
   .sort((a, b) => tripGap(date, a) - tripGap(date, b) || a.start_date.localeCompare(b.start_date));
 function tripPicker(list, selected) {
   return `<div class="cg tripcg"><div class="cg-h">trip</div><div class="seg">
-    <button type="button" data-trip="0" class="${selected ? '' : 'on'}">none</button>
     ${list.map((tr) => `<button type="button" data-trip="${tr.id}" class="${selected === tr.id ? 'on' : ''}">${esc(tr.name)}</button>`).join('')}</div></div>`;
 }
 function viewTrips() {
@@ -1041,9 +1040,11 @@ function openSheet(t) {
     // the two are either/or: waiting to send it back, or the money is back
     if (b.dataset.ret) { f.ret = !f.ret; if (f.ret) f.refundedOn = false; return draw(); }
     if (b.dataset.refunded) { f.refundedOn = !f.refundedOn; if (f.refundedOn) f.ret = false; return draw(); }
-    if (b.dataset.cat) { f.category_id = Number(b.dataset.cat); f.tab = catById(f.category_id)?.tab || f.tab; return draw(); }
+    if (b.dataset.cat) { // tapping the chosen one again clears it
+      const id = Number(b.dataset.cat); f.category_id = f.category_id === id ? null : id; f.tab = catById(f.category_id)?.tab || f.tab; return draw();
+    }
     if (b.dataset.split) { f.split = !f.split; draw(); if (f.split) setTimeout(() => $('#f-share')?.focus(), 30); return; }
-    if (b.dataset.trip) { const id = Number(b.dataset.trip) || null; f.trip_id = id; f.tripSet = true; return draw(); }
+    if (b.dataset.trip) { const id = Number(b.dataset.trip) || null; f.trip_id = f.trip_id === id ? null : id; f.tripSet = true; return draw(); }
     if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
     if (b.dataset.newcat) {
       const c = await newCategory(b.dataset.newcat).catch((err) => { toast(err.message); return null; });
