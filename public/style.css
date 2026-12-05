@@ -176,7 +176,18 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .catrow .input { padding: 7px 10px; }
 .catrow .x { color: var(--faint); font-size: 18px; padding: 4px 8px; }
 .catrow .x:hover { color: var(--r0); }
-.tabedit { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; margin: 18px 0 8px; }
+.tabblock { padding: 10px 0; border-top: 1px solid var(--line); }
+.tabblock:first-of-type { border-top: 0; }
+.tabedit { display: flex; gap: 6px; align-items: center; }
+.tabedit .input:first-child { flex: 0 0 34%; min-width: 0; }
+.tabedit .input + .input { flex: 1; min-width: 0; color: var(--muted); }
+.tabedit .opt { flex: none; width: 30px; height: 30px; padding: 0; border-radius: 8px; }
+.tabedit .mv { flex: none; width: 26px; height: 30px; padding: 0; border-radius: 8px; color: var(--muted); }
+.tabedit .mv:disabled { opacity: .25; }
+.catchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.catchips .chip { padding: 5px 10px; font-size: 13px; }
+.catsheet-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.catsheet-row .input { flex: 1; min-width: 0; padding: 7px 10px; }
 .tabedit .input { padding: 7px 10px; }
 .tabedit .input:first-child { font-weight: 600; }
 .cattab { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 8px; }
@@ -271,6 +282,7 @@ span.chip { cursor: default; }
 .catrow .mv { padding: 4px 7px; color: var(--muted); font-size: 15px; }
 .catrow .mv:disabled { opacity: .25; }
 .catrow .cattab { width: auto; flex: none; max-width: 110px; padding: 6px 8px; font-size: 13px; }
+.catrow .catmerge { width: auto; flex: none; max-width: 96px; padding: 6px 8px; font-size: 13px; color: var(--muted); }
 /* paid for friends */
 .split-toggle { margin-top: 10px; }
 .splitbox { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
@@ -350,7 +362,9 @@ details.inlist summary .muted { font-size: 13px; }
 .opt.sel { display: inline-flex; align-items: center; gap: 4px; }
 .opt.sel select { border: 0; background: transparent; color: var(--ink); font-family: inherit; font-size: 12px; padding: 0; }
 @media (pointer: coarse) { .opt.sel select { font-size: 16px; } }
-@media (max-width: 420px) { nav.tabs button { min-width: 0; font-size: 11px; } }
+@media (max-width: 420px) { nav.tabs button { min-width: 0; font-size: 10px; padding: 8px 1px; } }
+nav.tabs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; }
+nav.tabs button > :not(.ic):not(.badge) { overflow: hidden; text-overflow: ellipsis; }
 
 /* tab settings line, and the focus dot on a focus tab in the bar */
 .tabopts { margin: 4px 0 10px; }
@@ -538,3 +552,4 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
   background-position: right 8px center, right 4px center; background-size: 4px 4px; background-repeat: no-repeat; }
 .modepick:hover { background-color: var(--line); }
 .tripcard .rev { font-weight: 500; color: var(--ink); }
+nav.tabs button { align-items: stretch; text-align: center; }

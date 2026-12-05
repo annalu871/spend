@@ -1093,6 +1093,22 @@ async function api(req, env, url, ctx) {
     await env.DB.batch(ids.map((id, i) => env.DB.prepare('UPDATE categories SET sort=? WHERE id=?').bind(i, id)));
     return json({ ok: true });
   }
+  // merge: everything in this category moves into another one (its tab too), then this one is removed
+  if ((m = path.match(/^\/categories\/(\d+)\/merge$/)) && method === 'POST') {
+    const id = Number(m[1]), into = Number(body.into);
+    const [a, b] = await Promise.all([id, into].map((x) => env.DB.prepare('SELECT id, tab FROM categories WHERE id=?').bind(x).first()));
+    if (!a || !b || a.id === b.id) return bad('Pick another category to merge into');
+    if ((a.tab === 'trips') !== (b.tab === 'trips') || (a.tab === 'income') !== (b.tab === 'income')) return bad('Those two can only merge with their own kind');
+    const r = await env.DB.prepare('SELECT COUNT(*) n FROM transactions WHERE category_id=?').bind(id).first();
+    await env.DB.batch([
+      env.DB.prepare('UPDATE transactions SET category_id=?, tab=CASE WHEN tab IS NULL THEN tab ELSE ? END WHERE category_id=?').bind(into, b.tab, id),
+      env.DB.prepare('UPDATE transactions SET ai_label=? WHERE ai_label=?').bind(String(into), String(id)),
+      env.DB.prepare('UPDATE trips SET category_id=? WHERE category_id=?').bind(into, id),
+      env.DB.prepare('DELETE FROM categories WHERE id=?').bind(id),
+    ]);
+    ctx ? ctx.waitUntil(resuggest(env).catch((e) => console.error('resuggest', e))) : await resuggest(env);
+    return json({ ok: true, moved: r.n });
+  }
   if ((m = path.match(/^\/categories\/(\d+)$/)) && method === 'DELETE') {
     const id = Number(m[1]);
     await env.DB.batch([
@@ -1129,17 +1145,6 @@ async function api(req, env, url, ctx) {
     for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
     if (stmts.length) await resuggest(env);
     return json({ added: stmts.length, dupes });
-  }
-
-  // --- import (rows already parsed in the browser) ---
-  if (path === '/import' && method === 'POST') {
-    const rows = Array.isArray(body.rows) ? body.rows : [];
-    const stmts = rows.map((r) => env.DB.prepare(
-      "INSERT INTO transactions(date,store,item,amount,tab,category_id,rating,note,status,source) VALUES(?,?,?,?,?,?,?,?,'confirmed','import')"
-    ).bind(r.date, r.store || '', r.item || '', Math.round(r.amount || 0), r.tab, r.category_id || null, r.rating ?? null, r.note || ''));
-    for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
-    await resuggest(env);
-    return json({ imported: stmts.length });
   }
 
   // --- SimpleFIN ---

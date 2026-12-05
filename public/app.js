@@ -43,8 +43,9 @@ const applyTabNames = (names = {}) => ALL_TABS.forEach((t) => {
   t.label = n.label || TAB_DEFAULTS[t.id].label;
   t.hint = n.hint ?? TAB_DEFAULTS[t.id].hint;
 });
+const GEAR_IC = svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>');
 const TRIP_IC = TRIPS_TAB.ic = svg('<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>');
-const MENU_VIEWS = ['inbox', 'all', 'trips', 'settings'];
+const MENU_VIEWS = ['all', 'trips'];
 const MENU_LABELS = { inbox: 'to review', all: 'all spending', trips: 'trips', settings: 'settings' };
 const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -113,7 +114,8 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view && localStorage.view !== 'returns' ? localStorage.view : 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', '3mo', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: false };
+if (localStorage.view === 'inbox') { localStorage.view = 'all'; localStorage.allFilter = 'review'; } // the old to-review screen is a filter on all spending now
+const S = { data: null, view: localStorage.view && localStorage.view !== 'returns' ? localStorage.view : 'home', filter: ['review', 'guessed'].includes(localStorage.allFilter) ? localStorage.allFilter : 'all', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', '3mo', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: false };
 const cats = () => S.data.categories;
 // the chip picked on each tab is remembered, e.g. food stays selected on moments
 const savedCats = () => { try { return JSON.parse(localStorage.cats || '{}'); } catch { return {}; } };
@@ -251,7 +253,7 @@ async function runGmail(loud) {
     if (filled || gmailLoud) toast(filled ? `Gmail filled in ${filled} purchase${filled === 1 ? '' : 's'}` : 'No new receipts found');
   } catch (err) { if (gmailLoud && err.message !== 'signed out') toast(err.message); }
   finally { gmailBusy = false; }
-  if (filled || gmailLoud) { await load(); if (S.view === 'settings') fillImportCats(); }
+  if (filled || gmailLoud) { await load(); }
   gmailLoud = false;
   if (filled) runGuess(); // receipts tell it what was bought
 }
@@ -271,7 +273,7 @@ async function runGuess(show) {
     }
   } catch {}
   finally { guessBusy = false; S.guessing = false; }
-  if (asked || show) { await load(); if (S.view === 'settings') fillImportCats(); }
+  if (asked || show) { await load(); }
 }
 
 // ---------- Amazon orders (pasted order history pages) ----------
@@ -329,7 +331,7 @@ function selectBar() {
   return `<div class="selbar"><div class="in">
     <button class="linkbtn" data-act="selall">all</button>
     <span class="count">${n} selected</span>
-    ${S.view === 'inbox' ? `<button class="btn small ghost" data-act="bulkskip" ${n ? '' : 'disabled'}>Not spending</button>` : ''}
+    ${S.view === 'all' ? `<button class="btn small ghost" data-act="bulkskip" ${n ? '' : 'disabled'}>Not spending</button>` : ''}
     ${(() => { const g = S.data.transactions.filter((t) => S.sel.has(t.id) && ((t.status === 'pending' && (t.category_id != null || t.skip_suggested)) || (t.trip_id && !t.trip_set))).map((t) => t.id);
       return `<button class="btn small ghost" data-act="confirmall" data-ids="${g.join(',')}" ${g.length ? '' : 'disabled'}>Accept guesses${g.length ? ` (${g.length})` : ''}</button>`; })()}
     <button class="btn small" data-act="bulktag" ${n ? '' : 'disabled'}>Tag…</button>
@@ -592,20 +594,19 @@ function render() {
   if (!S.data) return;
   const pending = S.data.transactions.filter((t) => t.status === 'pending');
   const toReview = pending.length + incToReview().length;
-  const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : S.view === 'trips' ? viewTrips() : S.view === 'all' ? viewAll() : S.view === 'home' ? viewHome() : S.view === 'income' ? viewIncome() : viewTab(S.view);
+  const body = S.view === 'settings' ? viewSettings() : S.view === 'trips' ? viewTrips() : S.view === 'all' ? viewAll() : S.view === 'home' ? viewHome() : S.view === 'income' ? viewIncome() : viewTab(S.view);
   $('#app').innerHTML = `
     <div class="wrap">${body}</div>
     ${S.view === 'settings' || S.view === 'income' || (S.view === 'trips' && !(S.trip && tripById(S.trip))) ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
     <nav class="tabs"><div class="in">
       <button data-act="view" data-v="home" class="${S.view === 'home' ? 'on' : ''}"><span class="ic">${HOME_IC}</span>home</button>
       ${ALL_TABS.filter((t) => tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
+      <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">${GEAR_IC}</span>settings</button>
       <button data-act="menu" class="${inMenu(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${inMenu(S.view) ? esc(MENU_LABELS[S.view] && !ALL_TABS.some((t) => t.id === S.view) ? MENU_LABELS[S.view] : tabMeta(S.view).label) : 'more'}${toReview ? `<span class="badge">${toReview}</span>` : ''}</button>
     </div></nav>
     ${S.menu ? `<div class="menu-scrim" data-act="menuclose"></div><div class="menupop" role="menu">
-      <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${toReview ? `<span class="cnt">${toReview}</span>` : ''}</button>
-      <button data-act="view" data-v="all" class="${S.view === 'all' ? 'on' : ''}"><span class="ic">≡</span>all spending</button>
+      <button data-act="view" data-v="all" class="${S.view === 'all' ? 'on' : ''}"><span class="ic">≡</span>all spending${toReview ? `<span class="cnt">${toReview}</span>` : ''}</button>
       ${ALL_TABS.filter((t) => !tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
-      <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
     </div>` : ''}`;
   const sa = $('[data-act=selall]');
   if (sa) { const ids = visibleIds(); sa.textContent = ids.length && ids.every((id) => S.sel.has(id)) ? 'none' : 'all'; }
@@ -911,19 +912,25 @@ function viewHome() {
 }
 
 // every purchase in the period, across tabs, refunds included
+// all spending's filters: everything, what still needs a look (grey rows), or just the rows with a guess to accept
+const toReviewRow = (t) => t.status === 'pending' || (!!t.trip_id && !t.trip_set && !!tripById(t.trip_id));
+const FILTERS = [['all', 'all', () => true], ['review', 'to review', toReviewRow], ['guessed', 'guessed', (t) => isGuess(t)]];
 function viewAll() {
   const all = S.data.transactions.filter(inView);
   const confirmed = all.filter((t) => t.status === 'confirmed');
   const pendingAmt = all.filter((t) => t.status === 'pending').reduce((a, t) => a + amt(t), 0);
   const total = confirmed.reduce((a, t) => a + amt(t), 0);
-  const shown = S.min20 ? all.filter((t) => t.amount >= 2000) : all;
+  const list = all.filter(FILTERS.find((f) => f[0] === S.filter)[2]);
+  const shown = S.min20 ? list.filter((t) => t.amount >= 2000) : list;
   return `
     <div class="top"><h1>all spending</h1><div class="row-flex">${periodBar()}${selectBtn()}</div></div>
     <div class="summary">
       <div class="total num">${show(total)}<small>${all.length} purchase${all.length === 1 ? '' : 's'}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
     </div>
+    <div class="chips subtabs" role="tablist" aria-label="Filter">${FILTERS.map(([v, l, f]) => `<button class="chip ${S.filter === v ? 'on' : ''}" role="tab" aria-selected="${S.filter === v}" data-act="allfilter" data-f="${v}">${l}<span class="amt num">${all.filter(f).length}</span></button>`).join('')}</div>
+    ${S.filter === 'all' ? '' : coach()}
     ${acceptBanner(shown)}
-    ${all.length ? sortBar() + (shown.length ? sortedList(shown, true) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">Nothing here for ${periodLabel()}.</div>`}`;
+    ${list.length ? sortBar() + (shown.length ? sortedList(shown, true) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">${S.filter === 'all' ? `Nothing here for ${periodLabel()}.` : `All caught up for ${periodLabel()}.`}</div>`}`;
 }
 
 // "Accept all guesses" for just the rows on screen (this period, chip and $20+ filter)
@@ -945,20 +952,6 @@ function sortedList(list, showTab = false) {
     ? (a, b) => b.amount - a.amount || newest(a, b)
     : (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || b.amount - a.amount || newest(a, b);
   return `<div class="list">${[...list].sort(key).map((t) => rowHtml(t, showTab)).join('')}</div>`;
-}
-
-function viewInbox(pending) {
-  const inc = incToReview();
-  const guessed = pending.filter((t) => t.category_id != null || t.skip_suggested).length;
-  return `
-    <div class="top"><h1>to review</h1><div class="row-flex">${pending.length ? selectBtn() : ''}${roundToggle()}</div></div>
-    <p style="color:var(--muted);margin:-6px 0 16px;font-size:14px">Grey rows came in from your bank. Tap ✓ to accept the guess, or tap the row to change it.</p>
-    ${coach()}
-    ${guessed ? `<div class="banner"><span><b>${guessed}</b> have a guess</span><button class="btn small" data-act="confirmall">Accept all guesses</button></div>` : ''}
-    ${pending.length ? grouped(pending, true) : ''}
-    ${inc.length ? `<div class="month-h"><span>money in</span><span class="num">${inc.length} to sort</span></div>
-      <div class="list">${[...inc].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(incRow).join('')}</div>` : ''}
-    ${pending.length || inc.length ? '' : '<div class="empty">All caught up.</div>'}`;
 }
 
 // Notes to the guesser: plain-English feedback that goes to the AI with every guess
@@ -1071,6 +1064,60 @@ function rowHtml(t, showTab) {
   </button>`;
 }
 
+// what a category can merge into: same tab first, then the other spending tabs (income and trip types stay with their own)
+const mergeTargets = (c) => {
+  const kind = (x) => (x.tab === 'income' || x.tab === 'trips' ? x.tab : 'spend');
+  return cats().filter((x) => x.id !== c.id && kind(x) === kind(c)).sort((a, b) => (a.tab === c.tab ? 0 : 1) - (b.tab === c.tab ? 0 : 1));
+};
+// one category: rename, reorder, move to another tab, merge into another, remove
+function openCatSheet(c) {
+  const root = $('#sheet-root');
+  const sib = catsFor(c.tab), i = sib.findIndex((x) => x.id === c.id);
+  const kind = c.tab === 'income' || c.tab === 'trips';
+  root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
+    <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
+    <h2>${esc(tabMeta(c.tab).label)} category</h2>
+    <input class="input" id="c-name" value="${esc(c.name)}" aria-label="Category name">
+    <div class="catsheet-row">
+      <button class="btn small ghost" data-cs="up" ${i ? '' : 'disabled'}>↑ earlier</button>
+      <button class="btn small ghost" data-cs="down" ${i < sib.length - 1 ? '' : 'disabled'}>↓ later</button>
+      ${kind ? '' : `<select class="input" id="c-tab" aria-label="Tab">${TABS.map((x) => `<option value="${x.id}" ${x.id === c.tab ? 'selected' : ''}>in ${esc(x.label)}</option>`).join('')}</select>`}
+    </div>
+    ${mergeTargets(c).length ? `<div class="catsheet-row"><select class="input" id="c-merge" aria-label="Merge into"><option value="">merge into…</option>${mergeTargets(c).map((x) => `<option value="${x.id}">${esc(x.tab === c.tab ? x.name : `${tabMeta(x.tab).label} · ${x.name}`)}</option>`).join('')}</select><button class="btn small ghost" data-cs="merge">Merge</button></div>` : ''}
+    <div class="actions"><button class="btn" data-cs="save">Save</button><button class="btn danger" data-cs="delete">Remove</button></div>
+  </div></div>`;
+  const close = () => { root.innerHTML = ''; root.onclick = null; };
+  const done = async (msg) => { close(); if (msg) toast(msg); await load(); };
+  root.onclick = async (e) => {
+    const b = e.target.closest('button, .scrim');
+    if (!b) return;
+    if (b.classList.contains('scrim') && e.target !== b) return;
+    if (b.dataset.act === 'close') return close();
+    const act = b.dataset.cs; if (!act) return;
+    try {
+      if (act === 'up' || act === 'down') {
+        const ids = sib.map((x) => x.id), j = act === 'up' ? i - 1 : i + 1;
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+        await Promise.all(ids.map((id, k) => api('/categories/' + id, { method: 'PATCH', body: { sort: k } })));
+        await done('Moved'); openCatSheet(catById(c.id));
+      } else if (act === 'save') {
+        const name = $('#c-name').value.trim(), tab = $('#c-tab')?.value || c.tab;
+        if (name && name.toLowerCase() !== c.name) await api('/categories/' + c.id, { method: 'PATCH', body: { name } });
+        if (tab !== c.tab) await api('/categories/' + c.id, { method: 'PATCH', body: { tab } });
+        await done('Saved');
+      } else if (act === 'merge') {
+        const into = catById(Number($('#c-merge').value)); if (!into) return toast('Pick one to merge into');
+        const n = S.data.transactions.filter((t) => t.category_id === c.id).length + (S.data.trips || []).filter((t) => t.category_id === c.id).length;
+        if (!confirm(`Merge "${c.name}" into "${into.name}"? ${n ? `Its ${n} item${n === 1 ? '' : 's'} move to "${into.name}" and ` : ''}"${c.name}" is removed.`)) return;
+        const r = await api(`/categories/${c.id}/merge`, { body: { into: into.id } });
+        await done(`Merged into ${into.name}${r.moved ? ` · ${r.moved} moved` : ''}`);
+      } else if (act === 'delete') {
+        if (!confirm(`Remove "${c.name}"? Its ${c.tab === 'trips' ? 'trips stay, without a type' : 'purchases stay, uncategorized'}.`)) return;
+        await api('/categories/' + c.id, { method: 'DELETE' }); await done('Removed');
+      }
+    } catch (err) { toast(err.message); }
+  };
+}
 function viewSettings() {
   const d = S.data;
   const accts = d.accounts.length
@@ -1078,11 +1125,6 @@ function viewSettings() {
     : '';
   return `
     <div class="top"><h1>settings</h1></div>
-    <div class="section">
-      <h3>Show totals by</h3>
-      <p>Applies to every tab. Use ‹ › on a tab to move between periods.</p>
-      <div class="modes">${MODES.map(([m, l]) => `<button data-act="mode" data-m="${m}" class="${S.mode === m ? 'on' : ''}">${l}</button>`).join('')}</div>
-    </div>
     <div class="section">
       <h3>Bank accounts</h3>
       ${d.connected ? `
@@ -1099,41 +1141,23 @@ function viewSettings() {
     ${amazonSection()}
     <div class="section">
       <h3>Tabs &amp; categories</h3>
-      <p>Rename each tab and the short description under its total.<br>
-      <b>◎ Focus</b> marks a tab you want to keep an eye on: it gets a spot on the bottom bar, its own breakdown on home with how it compares to the last period, and a worth-it total. Tabs without it are in the ☰ menu; their spending still counts everywhere.<br>
-      ↑ ↓ next to a tab moves it on the bottom bar, menu and home.<br>
-      For each category: ↑ ↓ to reorder its chips (home lists them in this order too), move it to another tab, or remove it (its purchases stay, uncategorized). Trips' categories are trip types (big trips, small trips…), picked on each trip. Purchases go on a trip when you pick it, or when the AI sees they clearly belong (a flight, a hotel, a place there), and count there instead of in their own tab.</p>
-      ${ALL_TABS.map((t, ti) => `<div class="tabedit">
+      <p>◎ puts a tab on the bar and home; ↑ ↓ reorder. Tap a category to rename, reorder, move, merge or remove it. Trips' categories are trip types.</p>
+      ${ALL_TABS.map((t, ti) => `<div class="tabblock">
+        <div class="tabedit">
           <input class="input" value="${esc(t.label)}" data-act="renametab" data-tab="${t.id}" data-f="label" maxlength="24" aria-label="Tab name">
-          <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description"></div>
-        <div class="catopts tabopts">
-          <button class="opt ${tabFocus(t.id) ? 'on tgt' : ''}" data-act="tabfocus" data-tab="${t.id}" aria-pressed="${tabFocus(t.id)}">◎ focus</button>
+          <input class="input" value="${esc(t.hint)}" data-act="renametab" data-tab="${t.id}" data-f="hint" maxlength="80" placeholder="description" aria-label="${esc(t.label)} description">
+          <button class="opt ${tabFocus(t.id) ? 'on tgt' : ''}" data-act="tabfocus" data-tab="${t.id}" aria-pressed="${tabFocus(t.id)}" title="focus: on the bar and home">◎</button>
           <button class="mv" data-act="tabup" data-tab="${t.id}" ${ti ? '' : 'disabled'} aria-label="Move ${esc(t.label)} up">↑</button>
           <button class="mv" data-act="tabdown" data-tab="${t.id}" ${ti < ALL_TABS.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(t.label)} down">↓</button>
         </div>
-        ${catsFor(t.id).map((c, i, arr) => `<div class="catrow"><input class="input" value="${esc(c.name)}" data-act="renamecat" data-id="${c.id}" aria-label="Category name">
-          <button class="mv" data-act="catup" data-id="${c.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(c.name)} up">↑</button>
-          <button class="mv" data-act="catdown" data-id="${c.id}" ${i < arr.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(c.name)} down">↓</button>
-          ${t.id === 'income' || t.id === 'trips' ? '' : `<select class="input cattab" data-act="cattab" data-id="${c.id}" aria-label="Group for ${esc(c.name)}">${TABS.map((x) => `<option value="${x.id}" ${x.id === c.tab ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`}
-          <button class="x" data-act="delcat" data-id="${c.id}" aria-label="Remove ${esc(c.name)}">×</button></div>`).join('')}
-        <button class="chip add" data-act="addcat" data-tab="${t.id}">+ add</button>`).join('')}
+        <div class="catchips">${catsFor(t.id).map((c) => `<button class="chip" data-act="catsheet" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chip add" data-act="addcat" data-tab="${t.id}" aria-label="New ${esc(t.label)} category">+</button></div>
+      </div>`).join('')}
     </div>
     <div class="section">
       <h3>Import from your bank</h3>
       <p>The bank sync only reaches back 3 months. For older spending, download your transactions as a CSV from your bank's website, or pick PDF statements (Chase card or checking; several at once is fine). Purchases come in to review with guesses, money coming in is hidden, and anything already here is skipped, so overlapping dates are fine.</p>
       <div style="margin-top:12px"><input type="file" id="bimp-file" accept=".csv,text/csv,.pdf,application/pdf" multiple></div>
       <div id="bimp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
-    </div>
-    <div class="section">
-      <h3>Import from your spreadsheet</h3>
-      <p>In Google Sheets, open a tab and choose File → Download → CSV, then pick it here. Columns like date, store, item, $, category, and "worth it" are found automatically. Imported rows count as confirmed and teach the auto-categorizer.</p>
-      <div class="grid2">
-        <div><label class="f">into tab</label><select class="input" id="imp-tab">${TABS.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join('')}</select></div>
-        <div><label class="f">category</label><select class="input" id="imp-cat"></select></div>
-      </div>
-      <label class="f">year for dates without one</label><input class="input num" id="imp-year" value="${new Date().getFullYear()}" inputmode="numeric">
-      <div style="margin-top:12px"><input type="file" id="imp-file" accept=".csv,text/csv"></div>
-      <div id="imp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
     </div>
     <div class="section"><button class="btn ghost small" data-act="logout">Sign out</button></div>`;
 }
@@ -1294,65 +1318,6 @@ function parseCSV(text) {
   return rows;
 }
 const SYNONYMS = { travel: 'trips', trip: 'trips', dog: 'gusto', food: 'meals', uber: 'ubers', show: 'shows', hobby: 'hobby' };
-function buildImport(text, tab, fixedCat, defYear) {
-  const rows = parseCSV(text);
-  const hi = rows.findIndex((r) => r.some((c) => /^\s*date\s*$/i.test(c)));
-  if (hi < 0) return { error: 'Could not find a header row with a "date" column.' };
-  const H = rows[hi].map((h) => h.trim().toLowerCase());
-  const col = (...tests) => { for (const t of tests) { const i = H.findIndex((h) => (t instanceof RegExp ? t.test(h) : h === t)); if (i >= 0) return i; } return -1; };
-  const C = {
-    year: col(/^ye/, 'yr'), date: col('date'), store: col('store', 'merchant', 'doctor', 'payee', 'where'),
-    item: col('item', /^reason/, 'description', 'what'), amount: col(/^paid/, '$', 'amount', 'cost', 'price'),
-    cat: col('category', 'type', 'subcategory'), rate: col(/worth/, 'mag', 'rating', 'score'), note: col(/^not/),
-  };
-  const out = []; const newCats = new Set(); let skipped = 0;
-  const tabCats = catsFor(tab);
-  const findCat = (name) => {
-    const n = name.replace(/^[^a-z]*\d+\.\s*/i, '').replace(/^[^a-z]+/i, '').trim().toLowerCase();
-    if (!n) return { n: '' };
-    const s = SYNONYMS[n] || n;
-    const hit = tabCats.find((c) => c.name === s) || cats().find((c) => c.name === s);
-    return hit ? { c: hit } : { n };
-  };
-  for (const r of rows.slice(hi + 1)) {
-    const get = (i) => (i >= 0 ? (r[i] || '').trim() : '');
-    const dm = get(C.date).match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/) || get(C.date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!dm) { if (r.some((c) => c.trim())) skipped++; continue; }
-    let y, mo, d;
-    if (get(C.date).includes('-')) [, y, mo, d] = dm.map(Number);
-    else { mo = Number(dm[1]); d = Number(dm[2]); y = dm[3] ? Number(dm[3].length === 2 ? '20' + dm[3] : dm[3]) : Number(get(C.year)) || defYear; }
-    const amt = parseFloat(get(C.amount).replace(/[^0-9.\-]/g, ''));
-    const rateRaw = get(C.rate).match(/^[0-3]$/);
-    let tabFor = tab, catId = null, note = get(C.note);
-    if (fixedCat) { catId = fixedCat; if (get(C.cat)) note = [get(C.cat).replace(/^[^a-z]+/i, ''), note].filter(Boolean).join(' · '); }
-    else if (get(C.cat)) {
-      const m = findCat(get(C.cat));
-      if (m.c) { catId = m.c.id; tabFor = m.c.tab; } else if (m.n) { newCats.add(m.n); catId = 'new:' + m.n; }
-    }
-    out.push({ date: `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, store: get(C.store), item: get(C.item),
-      amount: Number.isNaN(amt) ? 0 : Math.round(amt * 100), tab: tabFor, category_id: catId, rating: rateRaw ? Number(rateRaw[0]) : null, note });
-  }
-  return { rows: out, newCats: [...newCats], skipped };
-}
-async function runImport(file) {
-  const prev = $('#imp-preview');
-  const tab = $('#imp-tab').value, fixed = Number($('#imp-cat').value) || null, year = Number($('#imp-year').value) || new Date().getFullYear();
-  const res = buildImport(await file.text(), tab, fixed, year);
-  if (res.error) { prev.textContent = res.error; return; }
-  const total = res.rows.reduce((a, r) => a + r.amount, 0);
-  prev.innerHTML = `Found <b>${res.rows.length}</b> purchases (${money(total, false)})${res.skipped ? `, skipping ${res.skipped} rows without a date` : ''}.
-    ${res.newCats.length ? `<br>New categories in ${esc(tabMeta(tab).label)}: ${res.newCats.map(esc).join(', ')}` : ''}
-    <div style="margin-top:10px"><button class="btn small" id="imp-go">Import</button></div>`;
-  $('#imp-go').onclick = async () => {
-    try {
-      const ids = {};
-      for (const n of res.newCats) { const c = await api('/categories', { body: { tab, name: n } }); ids['new:' + n] = c.id; }
-      const rows = res.rows.map((r) => ({ ...r, category_id: typeof r.category_id === 'string' ? ids[r.category_id] : r.category_id }));
-      const out = await api('/import', { body: { rows } });
-      toast(`Imported ${out.imported}`); await load();
-    } catch (e) { toast(e.message); }
-  };
-}
 // Bank exports: a date column, a description, and either one amount column (spending shown as
 // negative or positive, whichever most rows are) or separate debit / credit columns.
 function bankDate(v) {
@@ -1501,10 +1466,6 @@ async function runBankImport(files) {
   };
   show();
 }
-function fillImportCats() {
-  const sel = $('#imp-cat'); if (!sel) return;
-  sel.innerHTML = '<option value="">from the file</option>' + catsFor($('#imp-tab').value).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
-}
 
 // ---------- events ----------
 document.addEventListener('click', async (e) => {
@@ -1559,10 +1520,11 @@ document.addEventListener('click', async (e) => {
     else if (a === 'homesort') { S.homeSort = !S.homeSort; render(); }
     else if (a === 'tabup' || a === 'tabdown') { const t = el.dataset.tab; await moveTab(t, a === 'tabup' ? -1 : 1); $(`[data-act=${a}][data-tab="${t}"]:not([disabled])`)?.focus(); }
     else if (a === 'homefold') { const f = homeFold(); f[el.dataset.v] = !homeOpen(el.dataset.v); localStorage.homeFold = JSON.stringify(f); render(); }
-    else if (a === 'view') { S.menu = false; if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
+    else if (a === 'view') { S.menu = false; if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); }
     else if (a === 'mode') { S.mode = el.dataset.m; localStorage.mode = S.mode; render(); }
     else if (a === 'round') { roundBy[S.view] = el.dataset.r; localStorage.roundBy = JSON.stringify(roundBy); render(); }
     else if (a === 'step') step(Number(el.dataset.d));
+    else if (a === 'allfilter') { S.filter = el.dataset.f; localStorage.allFilter = S.filter; S.sel = null; render(); }
     else if (a === 'cat') { const c = el.dataset.c; S.cat = c === '' ? null : c === 'none' ? 'none' : Number(c); localStorage.cats = JSON.stringify({ ...savedCats(), [S.view]: S.cat }); render(); }
     else if (a === 'new') openSheet(null);
     else if (a === 'select') { S.sel = S.sel ? null : new Set(); render(); }
@@ -1599,7 +1561,7 @@ document.addEventListener('click', async (e) => {
     else if (a === 'addcat') {
       const tab = el.dataset.tab;
       const name = prompt(`New category in ${tabMeta(tab).label}:`);
-      if (name?.trim()) { await api('/categories', { body: { tab, name } }); await load(); if (S.view === 'settings') fillImportCats(); }
+      if (name?.trim()) { await api('/categories', { body: { tab, name } }); await load(); }
     }
     else if (a === 'catup' || a === 'catdown') {
       const c = catById(Number(el.dataset.id));
@@ -1618,13 +1580,14 @@ document.addEventListener('click', async (e) => {
     else if (a === 'tabfocus') {
       const tab = el.dataset.tab, v = !tabFocus(tab);
       S.data.tabs = { ...S.data.tabs, [tab]: { ...tabCfg(tab), focus: v, hidden: !v } };
-      render(); if (S.view === 'settings') fillImportCats();
+      render();
       $(`[data-act=tabfocus][data-tab="${tab}"]`)?.focus();
       await api('/tabs/' + tab, { method: 'PATCH', body: { focus: v, hidden: !v } });
     }
+    else if (a === 'catsheet') { const c = catById(Number(el.dataset.id)); if (c) openCatSheet(c); }
     else if (a === 'delcat') {
       const c = catById(Number(el.dataset.id));
-      if (confirm(`Remove "${c.name}"? Its purchases stay, uncategorized.`)) { await api('/categories/' + c.id, { method: 'DELETE' }); await load(); fillImportCats(); }
+      if (confirm(`Remove "${c.name}"? Its purchases stay, uncategorized.`)) { await api('/categories/' + c.id, { method: 'DELETE' }); await load(); }
     }
     else if (a === 'connect') {
       const token = $('#sf-token').value.trim();
@@ -1632,13 +1595,13 @@ document.addEventListener('click', async (e) => {
       el.disabled = true; el.textContent = 'Connecting…';
       const r = await api('/simplefin/connect', { body: { token } });
       if (r.error) throw new Error(r.error);
-      toast(`Connected · ${r.seen} transactions found`); await load(); fillImportCats();
+      toast(`Connected · ${r.seen} transactions found`); await load();
     }
     else if (a === 'sync') {
       el.disabled = true; el.textContent = 'Syncing…';
       const r = await api('/sync', { body: {} });
       if (r.error) throw new Error(r.error);
-      toast(r.errors?.length ? r.errors.join(' ') : 'Synced'); await load(); fillImportCats();
+      toast(r.errors?.length ? r.errors.join(' ') : 'Synced'); await load();
       runGmail(true); runGuess();
     }
     else if (a === 'amzread') {
@@ -1651,29 +1614,27 @@ document.addEventListener('click', async (e) => {
       const fresh = r.orders.filter((o) => !seen.has(`${o.date}|${o.total}|${o.items.join()}`));
       AMZ.orders.push(...fresh); localStorage.amz = JSON.stringify(AMZ.orders);
       toast(r.orders.length ? `Read ${r.orders.length} orders${fresh.length < r.orders.length ? ` (${r.orders.length - fresh.length} already had)` : ''}` : 'No orders found in that text');
-      render(); fillImportCats();
+      render();
     }
     else if (a === 'amzfill') {
       const { matches } = amazonMatches();
       el.disabled = true;
       const r = await api('/tx/items', { body: { updates: matches.map((m) => ({ id: m.t.id, item: m.item })) } });
-      toast(`Filled in ${r.updated} Amazon purchase${r.updated === 1 ? '' : 's'}`); await load(); fillImportCats();
+      toast(`Filled in ${r.updated} Amazon purchase${r.updated === 1 ? '' : 's'}`); await load();
     }
-    else if (a === 'amzclear') { if (confirm('Forget the Amazon orders read so far?')) { AMZ.orders = []; localStorage.removeItem('amz'); render(); fillImportCats(); } }
+    else if (a === 'amzclear') { if (confirm('Forget the Amazon orders read so far?')) { AMZ.orders = []; localStorage.removeItem('amz'); render(); } }
     else if (a === 'gmailmatch') { el.disabled = true; el.textContent = 'Checking…'; await runGmail(true); }
     else if (a === 'gmaildisconnect') {
-      if (confirm('Disconnect Gmail? Items already filled in stay.')) { await api('/gmail/disconnect', { body: {} }); await load(); fillImportCats(); }
+      if (confirm('Disconnect Gmail? Items already filled in stay.')) { await api('/gmail/disconnect', { body: {} }); await load(); }
     }
     else if (a === 'disconnect') {
-      if (confirm('Disconnect SimpleFIN? Your saved purchases stay.')) { await api('/simplefin/disconnect', { body: {} }); await load(); fillImportCats(); }
+      if (confirm('Disconnect SimpleFIN? Your saved purchases stay.')) { await api('/simplefin/disconnect', { body: {} }); await load(); }
     }
     else if (a === 'logout') { await api('/logout', { body: {} }); renderLogin(); }
-  } catch (err) { if (err.message !== 'signed out') toast(err.message); render(); if (S.view === 'settings') fillImportCats(); }
+  } catch (err) { if (err.message !== 'signed out') toast(err.message); render(); }
 });
 document.addEventListener('change', async (e) => {
   if (e.target.dataset.act === 'modepick') { S.mode = e.target.value; localStorage.mode = S.mode; render(); return; }
-  if (e.target.id === 'imp-tab') fillImportCats();
-  if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
   if (e.target.id === 'bimp-file' && e.target.files[0]) runBankImport([...e.target.files]);
   if (e.target.dataset.act === 'renametab') {
     const { tab, f } = e.target.dataset; const v = e.target.value.trim();
@@ -1691,7 +1652,7 @@ document.addEventListener('change', async (e) => {
     const c = catById(Number(e.target.dataset.id)); const tab = e.target.value;
     try {
       await api('/categories/' + c.id, { method: 'PATCH', body: { tab } });
-      toast(`Moved ${c.name} to ${tabMeta(tab).label}`); await load(); fillImportCats();
+      toast(`Moved ${c.name} to ${tabMeta(tab).label}`); await load();
     } catch (err) { toast(err.message); }
   }
   if (e.target.dataset.act === 'renamecat') {
@@ -1803,7 +1764,7 @@ function renderLogin() {
     <button class="btn" type="submit">Open</button><div class="err" id="login-err"></div></form>`;
   $('#login').onsubmit = async (e) => {
     e.preventDefault();
-    try { await api('/login', { body: { password: $('#pw').value } }); await load(); if (S.view === 'settings') fillImportCats(); }
+    try { await api('/login', { body: { password: $('#pw').value } }); await load(); }
     catch (err) { $('#login-err').textContent = err.message; }
   };
 }
@@ -1819,7 +1780,6 @@ async function start(tries = 0) {
     if (tries < 5) setTimeout(() => start(tries + 1), 1500 * (tries + 1));
     return;
   }
-  if (S.view === 'settings') fillImportCats();
   const msg = { expired: 'Gmail sign-in timed out. Try again.', cancelled: 'Gmail not connected', failed: "Google didn't finish connecting. Try again." }[gmailReturn];
   if (msg) toast(msg);
   // catch up on receipts the daily sync didn't get to (loud right after connecting), then Venmo, then guesses:
