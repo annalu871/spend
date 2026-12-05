@@ -548,11 +548,9 @@ function render() {
 function periodBar() {
   // month / year / all lives in settings now; the tab only keeps the ‹ period › stepper
   if (S.mode === 'all') return '';
-  return `<div class="periodrow">
-    <div class="period"><button data-act="step" data-d="-1" aria-label="Previous">‹</button>
+  return `<div class="period"><button data-act="step" data-d="-1" aria-label="Previous">‹</button>
       <span class="label">${periodLabel()}</span>
-      <button data-act="step" data-d="1" aria-label="Next">›</button></div>
-  </div>`;
+      <button data-act="step" data-d="1" aria-label="Next">›</button></div>`;
 }
 
 // ---------- ai insights (top of each spending tab) ----------
@@ -679,8 +677,7 @@ function viewTab(tab) {
   const shown = S.min20 ? list.filter((t) => t.amount >= 2000) : list;
 
   return `
-    <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
-    ${periodBar()}
+    <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${periodBar()}${selectBtn()}</div></div>
     <div class="summary">
       <div class="total num">${show(total)}<small>${esc(meta.hint)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}${hiddenAmt ? ` · ${show(hiddenAmt)} hidden` : ''}${tripAmt ? ` · ${show(tripAmt)} on trips` : ''}</small></div>
     </div>
@@ -691,8 +688,8 @@ function viewTab(tab) {
       <button class="chip add" data-act="addcat" data-tab="${tab}" aria-label="New category">+</button>
     </div>
     ${insightsBox(tab)}
-    ${list.length ? sortBar() : ''}
     ${acceptBanner(shown)}
+    ${list.length ? sortBar() : ''}
     ${list.length ? (shown.length ? sortedList(shown) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
 }
 
@@ -721,8 +718,7 @@ function viewIncome() {
   const cs = catsFor('income');
   const row = incRow;
   return `
-    <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${roundToggle()}</div></div>
-    ${periodBar()}
+    <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${periodBar()}</div></div>
     <div class="summary"><div class="total num">${show(total)}<small>${esc(meta.hint)}${meta.hint ? ' · ' : ''}${all.length} deposit${all.length === 1 ? '' : 's'}</small></div></div>
     <div class="chips subtabs" role="tablist" aria-label="Categories">
       <button class="chip ${S.cat == null ? 'on' : ''}" role="tab" aria-selected="${S.cat == null}" data-act="cat" data-c="">all<span class="amt num">${show(total)}</span></button>
@@ -730,7 +726,7 @@ function viewIncome() {
       ${byCat.has(null) && cs.length ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" role="tab" aria-selected="${S.cat === 'none'}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="income" aria-label="New category">+</button>
     </div>
-    ${list.length ? `<div class="list">${[...list].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(row).join('')}</div>`
+    ${list.length ? `<div class="sortbar">${roundToggle()}</div><div class="list">${[...list].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(row).join('')}</div>`
       : `<div class="empty">Nothing came in for ${periodLabel()}.<br>Deposits from your bank show up here. Card payments and moves between your own accounts are left out.</div>`}`;
 }
 // home: which tabs show their categories. Saved in this browser so it sticks between visits.
@@ -764,8 +760,7 @@ function viewHome() {
     return `<span class="delta ${(inc ? -d : d) > 0 ? 'up' : d ? 'down' : ''}" title="vs ${esc(P.label)}">${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${d ? show(Math.abs(d)) : ''}${short ? '' : ` vs ${esc(P.label)}`}</span>`;
   };
   return `
-    <div class="top"><h1>home</h1><div class="row-flex">${roundToggle()}</div></div>
-    ${periodBar()}
+    <div class="top"><h1>home</h1><div class="row-flex">${periodBar()}</div></div>
     <div class="stats">
       <div class="stat"><span>in</span><b class="num">${show(totalIn)}</b></div>
       <div class="stat"><span>out</span><b class="num">${show(out)}</b>${pendingAmt ? `<small>+${show(pendingAmt)} to review</small>` : ''}</div>
@@ -783,7 +778,7 @@ function viewHome() {
             <span class="tname">${esc(q.name)}</span>
             <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>` : ''}
         </div>`).join('')}
-      <div class="hsort-row"><button class="hsort ${S.homeSort ? 'on' : ''}" data-act="homesort" aria-pressed="${!!S.homeSort}">${S.homeSort ? 'done' : '↑↓ sort tabs'}</button></div>
+      <div class="hsort-row">${roundToggle()}<button class="hsort ${S.homeSort ? 'on' : ''}" data-act="homesort" aria-pressed="${!!S.homeSort}">${S.homeSort ? 'done' : '↑↓ sort tabs'}</button></div>
     </div>`;
 }
 
@@ -795,8 +790,7 @@ function viewAll() {
   const total = confirmed.reduce((a, t) => a + amt(t), 0);
   const shown = S.min20 ? all.filter((t) => t.amount >= 2000) : all;
   return `
-    <div class="top"><h1>all spending</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
-    ${periodBar()}
+    <div class="top"><h1>all spending</h1><div class="row-flex">${periodBar()}${selectBtn()}</div></div>
     <div class="summary">
       <div class="total num">${show(total)}<small>${all.length} purchase${all.length === 1 ? '' : 's'}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}</small></div>
     </div>
@@ -810,9 +804,9 @@ function acceptBanner(rows) {
   return ids.length ? `<div class="banner"><span><b>${ids.length}</b> to review have a guess</span><button class="btn small" data-act="confirmall" data-ids="${ids.join(',')}">Accept all guesses</button></div>` : '';
 }
 
-const SORTS = [['new', 'newest'], ['cost', 'highest cost'], ['worth', 'most worth it']];
+const SORTS = [['new', 'newest'], ['cost', 'cost'], ['worth', 'worth it']];
 function sortBar() {
-  return `<div class="sortbar">${SORTS.map(([v, l]) => `<button class="${S.sort === v ? 'on' : ''}" data-act="sort" data-s="${v}">${l}</button>`).join('')}</div>`;
+  return `<div class="sortbar">${SORTS.map(([v, l]) => `<button class="${S.sort === v ? 'on' : ''}" data-act="sort" data-s="${v}">${l}</button>`).join('')}${roundToggle()}</div>`;
 }
 function sortedList(list, showTab = false) {
   const newest = (a, b) => b.date.localeCompare(a.date) || b.id - a.id;

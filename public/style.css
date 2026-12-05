@@ -428,7 +428,6 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .hsort { background: none; }
 
 /* period stepper sits in a pill, like the rounding toggle */
-.periodrow { margin: -2px 0 14px; }
 .period { display: inline-flex; gap: 0; background: var(--line); border-radius: 9px; padding: 2px; font-size: 13px; }
 .period button { padding: 4px 10px; border-radius: 7px; color: var(--muted); }
 .period button:hover { background: rgba(255,255,255,.6); color: var(--ink); }
@@ -470,3 +469,46 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .subtabs .chip.on { background: none; color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
 .subtabs .chip.on .amt { color: var(--muted); font-weight: 400; }
 .subtabs .chip.add { border-style: none; border-bottom: 2px solid transparent; color: var(--faint); justify-content: center; padding: 6px 10px 8px; font-size: 16px; }
+
+/* ---------- cards: each section sits on its own white card with a hairline border ---------- */
+.stats, .list, .trips, .fgroup, .chips.subtabs, .insights { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.stats { padding: 0; margin: 4px 0 18px; }
+.stat { padding: 12px 14px; }
+.stat + .stat { border-left: 1px solid var(--line); }
+.list { border-bottom: 1px solid var(--line); }
+.list .row:first-child, .list .trow:first-child { border-top: 0; }
+.month-h { margin: 18px 6px 6px; }
+.trips .tripcard { padding: 12px 14px; }
+.trips .tripcard:first-child { border-top: 0; }
+.trips .tripcard:last-child { border-bottom: 0; }
+.trips .sec-h { padding: 14px 14px 4px; border-top: 1px solid var(--line); }
+.insights { padding: 12px 14px 4px; margin: 0 0 14px; }
+.insights.folded { border: 1px solid var(--line); padding-bottom: 12px; }
+/* home: each tab is one card, its categories under a ruled header */
+.fgroup { margin-top: 14px; }
+.fgroup:first-child { margin-top: 0; }
+.fgroup .ghead { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.fgroup.folded .ghead { border-bottom: 0; }
+.fgroup .list { border: 0; border-radius: 0; }
+.fgroup.sorting .ghead { padding: 12px 14px; border-bottom: 0; }
+.trow { padding-left: 14px; padding-right: 14px; }
+.trow.fpart { padding: 7px 14px 7px 28px; }
+.hsort-row { justify-content: space-between; align-items: center; }
+/* subtabs: a card of their own, underline on the picked one */
+.chips.subtabs { padding: 0 6px; margin: 0 0 14px; }
+.subtabs .chip { padding: 9px 10px 8px; margin-bottom: 0; border-bottom-width: 2.5px; }
+.subtabs .chip:first-child { padding-left: 10px; }
+/* title row: name on the left, period (and select) on the right */
+.top { align-items: center; }
+.top .row-flex { margin-left: auto; }
+.summary { margin-bottom: 14px; }
+/* sort row: sorts on the left, rounding on the right */
+.sortbar { align-items: center; margin: 0 0 12px; }
+.sortbar button { white-space: nowrap; }
+.sortbar .modes { margin-left: auto; }
+.sortbar .modes button { padding: 4px 7px; }
+.banner { margin: 0 0 12px; border-radius: 14px; }
+.sortbar { gap: 2px; }
+.sortbar > button { padding: 4px 7px; }
+.chips.subtabs { padding: 0 12px; }
+.subtabs .chip:first-child { padding-left: 4px; }
