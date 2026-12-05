@@ -326,7 +326,7 @@ async function receiptItem(env, token, t) {
   if (text.length > 3500) { const i = Math.max(0, text.indexOf(amt) - 2500); text = text.slice(i, i + 3500); }
   const out = await env.AI.run(AI_MODEL, {
     messages: [
-      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in plain lowercase words. For products ordered online (Amazon and other shops), be specific: brand, model, size or amount, colour and what it is, in 3 to 8 words (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"); if there are several, name the main one. For food, rides and services keep it to 2 to 6 words (e.g. "oat latte and croissant", "ride to JFK", "groceries"). For a hotel or other stay, give its name, city and dates (e.g. "ahuja residency new delhi nov 8-10"); for a flight, the route and date (e.g. "flight jfk to del nov 8"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
+      { role: 'system', content: 'You read receipt emails. Reply with only what was bought, in plain lowercase words. For products ordered online (Amazon and other shops), be specific: brand, model, size or amount, colour and what it is, in 3 to 8 words (e.g. "hills science 15lb dog food", "soundcore p30i earbuds", "dark brown longline scoop sports bra", "woolite wool detergent"); if there are several, name the main one. For food, rides and services keep it to 2 to 6 words (e.g. "oat latte and croissant", "ride to JFK", "groceries"). For a hotel or other stay, give its name, city and dates (e.g. "ahuja residency new delhi nov 8-10"); for a flight ticket, the departure date as month/day, then "flight", then from and to (e.g. "11/8 flight jfk to del", "4/15 flight palm springs to newark"; a round trip: "11/8 flight jfk to del and back 11/30"). No price, no store name, no punctuation at the end. If the email is from a different company than the purchase, or is not a receipt or order for this purchase, reply NONE.' },
       { role: 'user', content: `Purchase: $${amt} at ${t.store || t.raw} (bank text: ${t.raw}) on ${t.date}\nEmail from: ${email.from}\nSubject: ${email.subject}\n\n${text}` },
     ],
     max_tokens: 40,
@@ -353,6 +353,7 @@ async function gmailRecheck(env, token) {
   return { rechecked: stmts.length, cleared: done.filter((d) => d && !d.ok).length, more: results.length === GMAIL_BATCH };
 }
 
+const isFlight = (t) => /airline|airways|air lines|american air|\bunited\b|delta|jetblue|southwest|alaska air|spirit|frontier|lufthansa|emirates|air india|indigo|vistara|ryanair|easyjet|flight/i.test(`${t.store} ${t.raw}`) && !/inflt|inflight/i.test(`${t.store} ${t.raw}`);
 const isAmazonBuy = (t) => /amazon|amzn/i.test(`${t.store} ${t.raw}`) && !/prime|kindle|audible|music|aws|web services/i.test(`${t.store} ${t.raw}`);
 // Amazon names written by an older, vaguer prompt ("Dog Food", "Sports Bra") are named again once
 // from their receipt with the specific prompt. A name is only replaced when the receipt is found.
@@ -364,6 +365,15 @@ async function gmailRename(env, token) {
     const st = ids.map((id) => env.DB.prepare("UPDATE transactions SET gmail_checked='rename' WHERE id=?").bind(id));
     for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
     await setSetting(env, 'gmail_rename_v1', '1');
+  }
+  if (!(await getSetting(env, 'gmail_flights_v1'))) {
+    // flights named before the "11/8 flight jfk to del" format are named again from their receipt;
+    // names you wrote yourself (already dated, or a fee or refund) are left alone
+    const { results } = await env.DB.prepare("SELECT id, store, raw, item FROM transactions WHERE item!='' AND source='simplefin' AND amount > 0").all();
+    const ids = results.filter((t) => isFlight(t) && /flight|plane|ticket/i.test(t.item) && !/^\d{1,2}\/\d{1,2}/.test(t.item) && !/refund|fee/i.test(t.item)).map((t) => t.id);
+    const st = ids.map((id) => env.DB.prepare("UPDATE transactions SET gmail_checked='rename' WHERE id=?").bind(id));
+    for (let i = 0; i < st.length; i += 100) await env.DB.batch(st.slice(i, i + 100));
+    await setSetting(env, 'gmail_flights_v1', '1');
   }
   const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount FROM transactions WHERE gmail_checked='rename' LIMIT ${GMAIL_BATCH}`).all();
   const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), () => null)));
