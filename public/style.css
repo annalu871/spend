@@ -512,3 +512,5 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .sortbar > button { padding: 4px 7px; }
 .chips.subtabs { padding: 0 12px; }
 .subtabs .chip:first-child { padding-left: 4px; }
+/* home: sort tabs on the left, rounding on the right, above the tab cards */
+.hsort-row { margin: 0 0 12px; }

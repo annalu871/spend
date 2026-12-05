@@ -59,13 +59,17 @@ const money = (c, cents = true) => {
 // display rounding: 'exact' cents, or round up to the next $5 / $25 / $100. Stored amounts stay exact;
 // sums add the exact amounts first and only the result is rounded.
 const ROUNDS = [['exact', 'exact'], ['5', '$5'], ['25', '$25'], ['100', '$100']];
+// rounding is remembered per tab; a tab never set uses the last global choice ($5 by default)
+const roundBy = (() => { try { return JSON.parse(localStorage.roundBy || '{}'); } catch { return {}; } })();
+const curRound = () => roundBy[S.view] || S.round;
 const roundUp = (c) => {
-  if (S.round === 'exact' || !(c > 0)) return c;
-  const step = Number(S.round) * 100;
+  const r = curRound();
+  if (r === 'exact' || !(c > 0)) return c;
+  const step = Number(r) * 100;
   return Math.ceil(c / step) * step;
 };
-const show = (c) => money(roundUp(c), S.round === 'exact');
-const roundToggle = () => `<div class="modes round" aria-label="Rounding">${ROUNDS.map(([v, l]) => `<button data-act="round" data-r="${v}" class="${S.round === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+const show = (c) => money(roundUp(c), curRound() === 'exact');
+const roundToggle = () => `<div class="modes round" aria-label="Rounding">${ROUNDS.map(([v, l]) => `<button data-act="round" data-r="${v}" class="${curRound() === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const shortDate = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const today = () => new Date().toLocaleDateString('en-CA');
 // Dates are typed, not picked. Shown as 11/3/2026; accepts 11/3, 11/3/26, 11/3/2026, 2026-11-03, nov 3, 3 nov 2026.
@@ -768,6 +772,7 @@ function viewHome() {
       <div class="stat"><span>${totalIn >= out ? 'kept' : 'over'}</span><b class="num ${totalIn >= out ? 'pos' : 'neg'}">${show(Math.abs(totalIn - out))}</b></div>
     </div>
     <div class="home-sec">
+      <div class="hsort-row"><button class="hsort ${S.homeSort ? 'on' : ''}" data-act="homesort" aria-pressed="${!!S.homeSort}">${S.homeSort ? 'done' : '↑↓ sort tabs'}</button>${roundToggle()}</div>
         ${tRows.map((r, i) => S.homeSort ? `<div class="fgroup folded sorting"><div class="ghead">
             <span class="gname">${esc(r.x.label)}</span>
             <span class="gright"><button class="mv" data-act="tabup" data-tab="${r.x.id}" ${i ? '' : 'disabled'} aria-label="Move ${esc(r.x.label)} up">↑</button><button class="mv" data-act="tabdown" data-tab="${r.x.id}" ${i < tRows.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(r.x.label)} down">↓</button></span></div></div>`
@@ -779,7 +784,6 @@ function viewHome() {
             <span class="tname">${esc(q.name)}</span>
             <span class="tdelta">${delta(q.now, q.before, r.x.id === 'income', true)}</span><span class="tamt"><b class="num">${show(q.now)}</b></span></button>`).join('') : `<div class="trow fpart empty-row"><span class="tname">nothing yet</span></div>`}</div>` : ''}
         </div>`).join('')}
-      <div class="hsort-row">${roundToggle()}<button class="hsort ${S.homeSort ? 'on' : ''}" data-act="homesort" aria-pressed="${!!S.homeSort}">${S.homeSort ? 'done' : '↑↓ sort tabs'}</button></div>
     </div>`;
 }
 
@@ -1323,7 +1327,7 @@ document.addEventListener('click', async (e) => {
     else if (a === 'homefold') { const f = homeFold(); f[el.dataset.v] = !homeOpen(el.dataset.v); localStorage.homeFold = JSON.stringify(f); render(); }
     else if (a === 'view') { S.menu = false; if (el.dataset.v === 'trips' && S.view === 'trips') S.trip = null; S.view = el.dataset.v; restoreCat(); S.sel = null; localStorage.view = S.view; render(); window.scrollTo(0, 0); if (S.view === 'settings') fillImportCats(); }
     else if (a === 'mode') { S.mode = el.dataset.m; localStorage.mode = S.mode; render(); }
-    else if (a === 'round') { S.round = el.dataset.r; localStorage.round = S.round; render(); }
+    else if (a === 'round') { roundBy[S.view] = el.dataset.r; localStorage.roundBy = JSON.stringify(roundBy); render(); }
     else if (a === 'step') step(Number(el.dataset.d));
     else if (a === 'cat') { const c = el.dataset.c; S.cat = c === '' ? null : c === 'none' ? 'none' : Number(c); localStorage.cats = JSON.stringify({ ...savedCats(), [S.view]: S.cat }); render(); }
     else if (a === 'new') openSheet(null);
