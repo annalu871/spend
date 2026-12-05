@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL,         -- pending | confirmed | ignored
   skip_suggested INTEGER NOT NULL DEFAULT 0,
+  no_guess INTEGER NOT NULL DEFAULT 0, -- you rejected its guess: not guessed again
   confidence REAL,
   source TEXT NOT NULL,         -- simplefin | manual | import | bank
   gmail_checked TEXT,           -- date Gmail was last searched for this purchase's receipt

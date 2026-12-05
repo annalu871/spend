@@ -63,8 +63,8 @@ async function resuggest(env, ids = null) {
   const model = await loadModel(env);
   const cats = await categoryMap(env);
   const q = ids
-    ? `SELECT id, store, item, raw, amount, ai_label, category_id, tab, skip_suggested, confidence FROM transactions WHERE status='pending' AND id IN (${ids.map(() => '?').join(',')})`
-    : "SELECT id, store, item, raw, amount, ai_label, category_id, tab, skip_suggested, confidence FROM transactions WHERE status='pending'";
+    ? `SELECT id, store, item, raw, amount, ai_label, category_id, tab, skip_suggested, confidence FROM transactions WHERE status='pending' AND no_guess=0 AND id IN (${ids.map(() => '?').join(',')})`
+    : "SELECT id, store, item, raw, amount, ai_label, category_id, tab, skip_suggested, confidence FROM transactions WHERE status='pending' AND no_guess=0"; // guesses you rejected stay blank
   const { results } = await env.DB.prepare(q).bind(...(ids || [])).all();
   const notes = (await guessNotes(env)).join(' ').toLowerCase();
   const stmts = [];
@@ -116,7 +116,7 @@ async function aiGuess(env) {
   const notes = await guessNotes(env);
   const catSig = cats.map((c) => `${c.id}:${c.tab}:${c.name}`).join(',') + '|' + notes.join('|');
   const { results } = await env.DB.prepare(
-    "SELECT id, store, item, raw, amount, ai_key FROM transactions WHERE status='pending' AND amount > 0 ORDER BY date DESC").all();
+    "SELECT id, store, item, raw, amount, ai_key FROM transactions WHERE status='pending' AND no_guess=0 AND amount > 0 ORDER BY date DESC").all();
   const groups = new Map();
   for (const t of results) {
     const g = `${t.store.toLowerCase()}|${(t.item || '').toLowerCase()}|${storeKey(t.raw)}`;
@@ -1006,6 +1006,18 @@ async function api(req, env, url, ctx) {
     return json({ ok: true, updated: stmts.length });
   }
   if (path === '/amazon/parse' && method === 'POST') return json(await amazonParse(env, String(body.text || '')));
+  // reject guesses: the rows keep no category guess (and aren't guessed again) and lose a guessed trip
+  if (path === '/tx/reject-guesses' && method === 'POST') {
+    const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger);
+    const stmts = [];
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90), q = part.map(() => '?').join(',');
+      stmts.push(env.DB.prepare(`UPDATE transactions SET category_id=NULL, tab=NULL, skip_suggested=0, confidence=NULL, no_guess=1 WHERE status='pending' AND id IN (${q})`).bind(...part));
+      stmts.push(env.DB.prepare(`UPDATE transactions SET trip_id=NULL, trip_set=1 WHERE trip_set=0 AND trip_id IS NOT NULL AND id IN (${q})`).bind(...part));
+    }
+    if (stmts.length) await env.DB.batch(stmts);
+    return json({ ok: true, rejected: ids.length });
+  }
   if (path === '/tx/confirm-all' && method === 'POST') {
     // confirm every grey row that has a suggestion, or only the given ids
     if (Array.isArray(body.ids)) {

@@ -553,3 +553,4 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .modepick:hover { background-color: var(--line); }
 .tripcard .rev { font-weight: 500; color: var(--ink); }
 nav.tabs button { align-items: stretch; text-align: center; }
+.banner-btns { display: flex; gap: 6px; flex: none; }

@@ -933,10 +933,10 @@ function viewAll() {
     ${list.length ? sortBar() + (shown.length ? sortedList(shown, true) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">${S.filter === 'all' ? `Nothing here for ${periodLabel()}.` : `All caught up for ${periodLabel()}.`}</div>`}`;
 }
 
-// "Accept all guesses" for just the rows on screen (this period, chip and $20+ filter)
+// "Accept all" or "Reject all" guesses for just the rows on screen (this period, chip and $20+ filter)
 function acceptBanner(rows) {
-  const ids = rows.filter((t) => t.status === 'pending' && (t.category_id != null || t.skip_suggested)).map((t) => t.id);
-  return ids.length ? `<div class="banner"><span><b>${ids.length}</b> to review have a guess</span><button class="btn small" data-act="confirmall" data-ids="${ids.join(',')}">Accept all guesses</button></div>` : '';
+  const g = rows.filter(isGuess), ids = g.map((t) => t.id);
+  return ids.length ? `<div class="banner"><span><b>${ids.length}</b> to review have a guess</span><span class="banner-btns"><button class="btn small ghost" data-act="rejectall" data-ids="${ids.join(',')}">Reject all</button><button class="btn small" data-act="confirmall" data-ids="${ids.join(',')}">Accept all</button></span></div>` : '';
 }
 
 const SORTS = [['new', 'newest'], ['cost', 'cost'], ['worth', 'worth it']];
@@ -1557,6 +1557,7 @@ document.addEventListener('click', async (e) => {
       else { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'confirmed', ...tg } }); toast(`Confirmed · ${catById(t.category_id).name}`); }
       await load();
     }
+    else if (a === 'rejectall') { const ids = el.dataset.ids.split(',').map(Number); if (!confirm(`Reject ${ids.length} guess${ids.length === 1 ? '' : 'es'}? They stay to review with no guess.`)) return; await api('/tx/reject-guesses', { body: { ids } }); S.sel = null; toast('Rejected'); await load(); }
     else if (a === 'confirmall') { const ids = el.dataset.ids ? el.dataset.ids.split(',').map(Number) : undefined; await api('/tx/confirm-all', { body: ids ? { ids } : {} }); S.sel = null; toast('Accepted'); await load(); }
     else if (a === 'addcat') {
       const tab = el.dataset.tab;
