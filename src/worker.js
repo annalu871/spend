@@ -63,8 +63,8 @@ async function resuggest(env, ids = null) {
   const model = await loadModel(env);
   const cats = await categoryMap(env);
   const q = ids
-    ? `SELECT id, store, item, raw, amount, ai_label FROM transactions WHERE status='pending' AND id IN (${ids.map(() => '?').join(',')})`
-    : "SELECT id, store, item, raw, amount, ai_label FROM transactions WHERE status='pending'";
+    ? `SELECT id, store, item, raw, amount, ai_label, category_id, tab, skip_suggested, confidence FROM transactions WHERE status='pending' AND id IN (${ids.map(() => '?').join(',')})`
+    : "SELECT id, store, item, raw, amount, ai_label, category_id, tab, skip_suggested, confidence FROM transactions WHERE status='pending'";
   const { results } = await env.DB.prepare(q).bind(...(ids || [])).all();
   const notes = (await guessNotes(env)).join(' ').toLowerCase();
   const stmts = [];
@@ -79,8 +79,11 @@ async function resuggest(env, ids = null) {
     else if (s && cats.has(Number(s.label))) { catId = Number(s.label); tab = cats.get(catId).tab; }
     // reuse the store name you typed last time for the same bank description
     const store = (t.raw && model.aliases.get(storeKey(t.raw))) || t.store;
+    const conf = s ? s.confidence : null;
+    // only write guesses that changed: thousands of rows wait for review, and rewriting them all on every confirm is slow
+    if (t.category_id === catId && t.tab === tab && t.skip_suggested === skip && t.confidence === conf && t.store === store) continue;
     stmts.push(env.DB.prepare('UPDATE transactions SET category_id=?, tab=?, skip_suggested=?, confidence=?, store=? WHERE id=?')
-      .bind(catId, tab, skip, s ? s.confidence : null, store, t.id));
+      .bind(catId, tab, skip, conf, store, t.id));
   }
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
 }
@@ -796,7 +799,7 @@ function insightsFeedback(fb) {
   return `\n\nThey rated earlier insights. Write more like the helpful ones and avoid what made the others unhelpful (their angle, tone or kind of advice, not their numbers).${up.length ? `\nHelpful:\n${up.map(line).join('\n')}` : ''}${down.length ? `\nNot helpful:\n${down.map(line).join('\n')}` : ''}`;
 }
 
-async function api(req, env, url) {
+async function api(req, env, url, ctx) {
   const path = url.pathname.replace(/^\/api/, '');
   const method = req.method;
 
@@ -881,7 +884,8 @@ async function api(req, env, url) {
     if (body.status && !['pending', 'confirmed', 'ignored'].includes(body.status)) return bad('Bad status');
     await env.DB.prepare(`UPDATE transactions SET ${keys.map((k) => `${k}=?`).join(',')}, skip_suggested=0 WHERE id=?`)
       .bind(...keys.map((k) => body[k]), id).run();
-    if (body.status === 'confirmed' || body.status === 'ignored') await resuggest(env); // learn right away
+    // learn right away, after answering, so the app isn't kept waiting
+    if (body.status === 'confirmed' || body.status === 'ignored') ctx ? ctx.waitUntil(resuggest(env).catch((e) => console.error('resuggest', e))) : await resuggest(env);
     return json({ ok: true });
   }
   if ((m = path.match(/^\/tx\/(\d+)$/)) && method === 'DELETE') {
@@ -1179,10 +1183,10 @@ async function api(req, env, url) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
-      try { return await api(req, env, url); }
+      try { return await api(req, env, url, ctx); }
       catch (e) { console.error(e); return bad('Something went wrong: ' + e.message, 500); }
     }
     return env.ASSETS.fetch(req);

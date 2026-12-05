@@ -1031,6 +1031,17 @@ function viewSettings() {
 }
 
 // ---------- edit / new sheet ----------
+// Saves run one after another, so several quick confirms keep their order. Once the last one is in, the
+// page reloads (and once more a few seconds later, when the server has re-guessed the rest from what you confirmed).
+let saveChain = Promise.resolve(), savesLeft = 0, relearn;
+function saveInBackground(fn) {
+  savesLeft++;
+  saveChain = saveChain.then(fn).catch((err) => toast(`Didn't save: ${err.message}`)).finally(async () => {
+    if (--savesLeft) return;
+    await load().catch(() => {});
+    clearTimeout(relearn); relearn = setTimeout(() => { if (!savesLeft && !$('#sheet-root').innerHTML) load().catch(() => {}); }, 5000);
+  });
+}
 function openSheet(t) {
   const isNew = !t;
   const pending = t?.status === 'pending';
@@ -1128,21 +1139,25 @@ function openSheet(t) {
           payload.my_share = share;
         } else payload.my_share = null;
         if (f.tripSet) payload.trip_id = f.trip_id || null; // only when picked, so dates keep doing it otherwise
-        let id = t?.id;
-        if (isNew) id = (await api('/tx', { body: payload })).id;
-        else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
-        // refunded = a refund on the purchase itself, the same as one found in the bank
-        if (!autoRefund && id && f.refundedOn !== manualOn) await api(`/tx/${id}/refund`, { body: { on: f.refundedOn } });
-        toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');
+        // the sheet closes right away and the row changes on the page; saving carries on in the background
+        if (t) { Object.assign(t, payload, { status: 'confirmed', paid: amount, amount: payload.my_share ?? amount }); if (f.tripSet) t.trip_set = 1; }
+        saveInBackground(async () => {
+          let id = t?.id;
+          if (isNew) id = (await api('/tx', { body: payload })).id;
+          else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
+          // refunded = a refund on the purchase itself, the same as one found in the bank
+          if (!autoRefund && id && f.refundedOn !== manualOn) await api(`/tx/${id}/refund`, { body: { on: f.refundedOn } });
+          toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');
+        });
       } else if (b.dataset.act === 'skip') {
-        await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } });
-        toast('Hidden · will skip ones like it');
+        t.status = 'ignored';
+        saveInBackground(async () => { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } }); toast('Hidden · will skip ones like it'); });
       } else if (b.dataset.act === 'delete') {
         if (!confirm('Delete this purchase?')) return;
-        await api('/tx/' + t.id, { method: 'DELETE' });
-        toast('Deleted');
+        S.data.transactions = S.data.transactions.filter((x) => x !== t);
+        saveInBackground(async () => { await api('/tx/' + t.id, { method: 'DELETE' }); toast('Deleted'); });
       } else return;
-      close(); await load();
+      close(); render();
     } catch (err) { toast(err.message); }
   };
   function close() { root.innerHTML = ''; root.onclick = null; }
@@ -1600,6 +1615,12 @@ async function acceptRow(t) {
 const isGuess = (t) => (t.status === 'pending' && (t.category_id != null || t.skip_suggested)) || (!!t.trip_id && !t.trip_set && !!tripById(t.trip_id));
 document.addEventListener('keydown', async (e) => {
   if (e.key === 'Escape') { $('#sheet-root').innerHTML = ''; if (S.focus) { S.focus = null; render(); } return; }
+  // Enter with a sheet open and nothing typed into: same as tapping Save / Confirm (fields handle their own Enter)
+  if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && $('#sheet-root').innerHTML && !/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(document.activeElement?.tagName)) {
+    const save = $('#sheet-root [data-act=save]');
+    if (save && !save.disabled) { e.preventDefault(); save.click(); }
+    return;
+  }
   // Keyboard review: arrows (or j/k) move, Enter accepts a guess (or opens the row), 0-3 rate (and accept a guess),
   // e opens the highlighted row
   if ($('#sheet-root').innerHTML || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
