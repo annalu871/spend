@@ -717,6 +717,7 @@ function viewIncome() {
   const list = S.cat == null ? all : all.filter((t) => (S.cat === 'none' ? !catById(t.category_id) : t.category_id === S.cat));
   const cs = catsFor('income');
   const row = incRow;
+  const incSort = S.sort === 'cost' ? 'cost' : 'new';
   return `
     <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${periodBar()}</div></div>
     <div class="summary"><div class="total num">${show(total)}<small>${esc(meta.hint)}${meta.hint ? ' · ' : ''}${all.length} deposit${all.length === 1 ? '' : 's'}</small></div></div>
@@ -726,7 +727,7 @@ function viewIncome() {
       ${byCat.has(null) && cs.length ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" role="tab" aria-selected="${S.cat === 'none'}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="income" aria-label="New category">+</button>
     </div>
-    ${list.length ? `<div class="sortbar">${roundToggle()}</div><div class="list">${[...list].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(row).join('')}</div>`
+    ${list.length ? `${sortBar(INC_SORTS, incSort)}<div class="list">${[...list].sort((a, b) => (incSort === 'cost' ? Math.abs(b.amount) - Math.abs(a.amount) : 0) || b.date.localeCompare(a.date) || b.id - a.id).map(row).join('')}</div>`
       : `<div class="empty">Nothing came in for ${periodLabel()}.<br>Deposits from your bank show up here. Card payments and moves between your own accounts are left out.</div>`}`;
 }
 // home: which tabs show their categories. Saved in this browser so it sticks between visits.
@@ -805,8 +806,10 @@ function acceptBanner(rows) {
 }
 
 const SORTS = [['new', 'newest'], ['cost', 'cost'], ['worth', 'worth it']];
-function sortBar() {
-  return `<div class="sortbar">${SORTS.map(([v, l]) => `<button class="${S.sort === v ? 'on' : ''}" data-act="sort" data-s="${v}">${l}</button>`).join('')}${roundToggle()}</div>`;
+// income has no ratings, so it only sorts by date or amount
+const INC_SORTS = [['new', 'newest'], ['cost', 'highest']];
+function sortBar(sorts = SORTS, cur = S.sort) {
+  return `<div class="sortbar">${sorts.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-act="sort" data-s="${v}">${l}</button>`).join('')}${roundToggle()}</div>`;
 }
 function sortedList(list, showTab = false) {
   const newest = (a, b) => b.date.localeCompare(a.date) || b.id - a.id;
