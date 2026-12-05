@@ -828,7 +828,8 @@ async function api(req, env, url) {
   if (path === '/returns' && method === 'POST') {
     const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger).slice(0, 200);
     if (!ids.length) return bad('Pick some purchases');
-    await env.DB.batch(ids.map((id) => env.DB.prepare('INSERT INTO returns(tx_id) SELECT id FROM transactions WHERE id=? ON CONFLICT(tx_id) DO NOTHING').bind(id)));
+    const paid = body.paid ? 1 : 0; // paid: already refunded (logged from the purchase sheet)
+    await env.DB.batch(ids.map((id) => env.DB.prepare('INSERT INTO returns(tx_id, paid_manual) SELECT id, ? FROM transactions WHERE id=? ON CONFLICT(tx_id) DO NOTHING').bind(paid, id)));
     await matchRefunds(env);
     return json({ ok: true, added: ids.length });
   }

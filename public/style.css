@@ -7,7 +7,7 @@
   --line: #e9e5dc;
   --accent: #2f6f4f;
   --accent-soft: #e4efe8;
-  --r0: #c0563f; --r1: #c48a24; --r2: #7c9a3a; --r3: #2f6f4f;
+  --r0: #c0563f; --r1: #c48a24; --r2: #2f6f4f; --r3: #2f6f4f;
   --radius: 14px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   font-size: 15px;
@@ -306,3 +306,8 @@ span.chip { cursor: default; }
 .row.editing .name-edit { flex: 1; min-width: 0; width: 100%; font: inherit; font-weight: 550; padding: 2px 6px; margin: -3px 0 -3px -7px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--card); outline: none; }
 @media (pointer: coarse) { .row.editing .name-edit { font-size: 16px; } }
+
+/* to return / refunded toggles in the purchase sheet */
+.ret-togs { display: flex; gap: 8px; margin: 12px 0 2px; }
+.ret-togs .tog[disabled] { opacity: 1; cursor: default; }
+.ret-top .main[data-act=opentx] { cursor: pointer; }
