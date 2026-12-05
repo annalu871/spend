@@ -43,16 +43,16 @@ const money = (c, cents = true) => {
   const whole = Math.abs(v % 1) < 0.005;
   return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: cents && !whole ? 2 : 0, maximumFractionDigits: cents && !whole ? 2 : 0 });
 };
-// display rounding: 'exact' cents, or round up to the next $1 / $5. Stored amounts stay exact;
+// display rounding: 'exact' cents, or round up to the next $5 / $25 / $100. Stored amounts stay exact;
 // sums add the exact amounts first and only the result is rounded.
-const ROUNDS = [['exact', 'exact'], ['1', '$1'], ['5', '$5']];
+const ROUNDS = [['exact', 'exact'], ['5', '$5'], ['25', '$25'], ['100', '$100']];
 const roundUp = (c) => {
   if (S.round === 'exact' || !(c > 0)) return c;
   const step = Number(S.round) * 100;
   return Math.ceil(c / step) * step;
 };
 const show = (c) => money(roundUp(c), S.round === 'exact');
-const roundToggle = () => `<div class="modes" aria-label="Rounding">${ROUNDS.map(([v, l]) => `<button data-act="round" data-r="${v}" class="${S.round === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+const roundToggle = () => `<div class="modes round" aria-label="Rounding">${ROUNDS.map(([v, l]) => `<button data-act="round" data-r="${v}" class="${S.round === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const shortDate = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const today = () => new Date().toLocaleDateString('en-CA');
 // Dates are typed, not picked. Shown as 11/3/2026; accepts 11/3, 11/3/26, 11/3/2026, 2026-11-03, nov 3, 3 nov 2026.
@@ -96,7 +96,7 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view || 'home', round: ['exact', '1', '5'].includes(localStorage.round) ? localStorage.round : '1', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: localStorage.min20 === '1' };
+const S = { data: null, view: localStorage.view || 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: localStorage.min20 === '1' };
 const cats = () => S.data.categories;
 // the chip picked on each tab is remembered, e.g. food stays selected on moments
 const savedCats = () => { try { return JSON.parse(localStorage.cats || '{}'); } catch { return {}; } };
