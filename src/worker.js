@@ -353,7 +353,8 @@ function emailIsMerchant(words, from, subject, body) {
 async function receiptEmail(token, t) {
   const amt = dollars(t.amount);
   const day = Date.parse(t.date + 'T12:00:00Z') / 1000;
-  const q = `"${amt}" after:${day - 5 * 86400} before:${day + 3 * 86400}`;
+  // shops often charge when the order ships, days after the order email
+  const q = `"${amt}" after:${day - 10 * 86400} before:${day + 3 * 86400}`;
   const auth = { authorization: `Bearer ${token}` };
   const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=5&q=${encodeURIComponent(q)}`, { headers: auth });
   if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
@@ -392,8 +393,11 @@ function tidyItem(s) {
   return s.slice(0, 70);
 }
 
-// Unchecked purchases with no item. Recent ones get one retry per day, since receipts can arrive late.
-const GMAIL_TODO = "FROM transactions WHERE item='' AND status!='ignored' AND source='simplefin' AND (gmail_checked IS NULL OR (gmail_checked < date('now') AND date >= date('now','-5 days')))";
+// Unchecked purchases with no item, from the bank sync or imported from bank files. Recent ones get one
+// retry per day, since receipts can arrive late.
+const GMAIL_TODO = "FROM transactions WHERE item='' AND status!='ignored' AND amount>0 AND source IN ('simplefin','bank') AND (gmail_checked IS NULL OR (gmail_checked < date('now') AND date >= date('now','-5 days')))";
+// Store orders first (Shopify "SP " charges, web shops, things and clothing), since their receipts say what was bought
+const GMAIL_ORDER = "ORDER BY (raw LIKE 'SP %' OR raw LIKE '%.com%' OR store LIKE '%.com%' OR tab='spaces') DESC, date DESC";
 
 // Items filled before the merchant rule existed are re-checked once: if no email from that
 // merchant has the amount, the item came from someone else's receipt and is cleared.
@@ -541,7 +545,7 @@ async function gmailMatch(env) {
   if (rn.checked) return rn;
   const sy = await gmailStays(env, token);
   if (sy.checked) return { ...sy, remaining: sy.remaining + (await env.DB.prepare(`SELECT COUNT(*) n ${GMAIL_TODO}`).first()).n };
-  const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount ${GMAIL_TODO} ORDER BY date DESC LIMIT ${GMAIL_BATCH}`).all();
+  const { results } = await env.DB.prepare(`SELECT id,date,store,raw,amount ${GMAIL_TODO} ${GMAIL_ORDER} LIMIT ${GMAIL_BATCH}`).all();
   const found = await Promise.all(results.map((t) => receiptItem(env, token, t).then((item) => ({ t, item }), (e) => ({ t, err: e.message }))));
   const failed = found.filter((f) => f.err);
   const stmts = found.filter((f) => !f.err).map(({ t, item }) =>
