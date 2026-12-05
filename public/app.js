@@ -923,6 +923,7 @@ function rowHtml(t, showTab) {
   const title = t.item || t.store || t.raw || '—';
   const tripGuess = !!t.trip_id && !t.trip_set && !!tripById(t.trip_id); // put on by the AI, not by you yet
   const trip = t.trip_id && S.view !== 'trips' && !tripGuess ? tripById(t.trip_id) : null;
+  if (t.bank_pending) tag = `<span class="tag bp" title="not posted at the bank yet">pending</span>` + tag;
   if (tripGuess) tag += `<span class="tag tg">✈ ${esc(tripById(t.trip_id).name)}?</span>`;
   const back = t.my_share != null ? venmoFor(t.id).reduce((a, v) => a + v.amount, 0) : 0;
   const owed = t.my_share != null ? Math.max(0, t.paid - t.my_share) : 0;

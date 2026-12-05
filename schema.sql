@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   trip_set INTEGER NOT NULL DEFAULT 0, -- 1 = trip chosen by hand, so the AI trip check leaves it alone
   refund_of INTEGER,            -- on a bank credit: the purchase it refunds
   my_share INTEGER,             -- paid for friends: cents that were yours (null = all yours)
+  bank_pending INTEGER NOT NULL DEFAULT 0, -- 1 = not posted at the bank yet (simplefin pending)
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS tx_date ON transactions(date);

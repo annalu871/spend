@@ -87,6 +87,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .row.meh .sub, .row.meh .d { color: var(--faint); }
 .row.meh:hover { filter: brightness(.99); }
 .row.pending .tag, .row .tag.tg { background: transparent; border: 1px dashed var(--faint); color: var(--muted); }
+.row .tag.bp { background: transparent; border: 1px solid var(--faint); color: var(--muted); }
 .confirm { width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--faint); color: var(--muted);
   display: grid; place-items: center; font-size: 15px; flex: none; }
 .confirm:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }

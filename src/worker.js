@@ -202,35 +202,85 @@ async function sync(env) {
   if (!accessUrl) return { error: 'SimpleFIN is not connected yet' };
   const last = await getSetting(env, 'last_sync');
   const startMs = last ? Number(last) - 7 * 864e5 : Date.now() - 89 * 864e5;
+  const startDate = new Date(startMs).toISOString().slice(0, 10);
   const { base, auth } = parseAccessUrl(accessUrl);
-  const res = await fetch(`${base}/accounts?start-date=${Math.floor(startMs / 1000)}`, { headers: { authorization: auth } });
+  // pending=1: also send charges the bank hasn't posted yet
+  const res = await fetch(`${base}/accounts?pending=1&start-date=${Math.floor(startMs / 1000)}`, { headers: { authorization: auth } });
   if (!res.ok) return { error: `SimpleFIN answered ${res.status}` };
   const data = await res.json();
 
+  // rows that were still pending at the bank last time: a posted charge usually comes back
+  // under a new id (and maybe a new amount, e.g. a tip), so it takes over its pending row
+  const waiting = (await env.DB.prepare(
+    "SELECT id, ext_id, account_id, date, amount FROM transactions WHERE bank_pending=1 AND source='simplefin'").all()).results;
+  const feedIds = new Set();
+  for (const a of data.accounts || []) for (const t of a.transactions || []) feedIds.add(`${a.id}:${t.id}`);
+  const gone = waiting.filter((w) => !feedIds.has(w.ext_id));
+  const known = new Set();
+  if (feedIds.size) {
+    const ids = [...feedIds];
+    for (let i = 0; i < ids.length; i += 90) {
+      const part = ids.slice(i, i + 90);
+      const r = await env.DB.prepare(`SELECT ext_id FROM transactions WHERE ext_id IN (${part.map(() => '?').join(',')})`).bind(...part).all();
+      r.results.forEach((x) => known.add(x.ext_id));
+    }
+  }
+  const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+  const fits = (w, cents) => w.amount === cents
+    || (cents > 0 && w.amount > 0 && cents >= w.amount && cents <= Math.round(w.amount * 1.35) + 100);
+
   const stmts = [];
-  let seen = 0;
+  let seen = 0, pendingSeen = 0, settled = 0;
   for (const a of data.accounts || []) {
     stmts.push(env.DB.prepare(
       'INSERT INTO accounts(id,name,org,balance,balance_date) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, org=excluded.org, balance=excluded.balance, balance_date=excluded.balance_date'
     ).bind(a.id, a.name, a.org?.name || a.org?.domain || '', Math.round(parseFloat(a.balance) * 100), new Date(a['balance-date'] * 1000).toISOString()));
     for (const t of a.transactions || []) {
       seen++;
+      const isPending = t.pending === true || !t.posted ? 1 : 0;
+      if (isPending) pendingSeen++;
+      const extId = `${a.id}:${t.id}`;
       const cents = Math.round(-parseFloat(t.amount) * 100); // spending is positive
       const raw = [t.description, t.memo].filter(Boolean).join(' ').trim();
       const date = new Date((t.transacted_at || t.posted) * 1000).toISOString().slice(0, 10);
+      if (!known.has(extId) && !isPending) {
+        // closest unclaimed pending row on this account
+        const m = gone.filter((w) => !w.used && w.account_id === a.id && days(w.date, date) <= 7 && fits(w, cents))
+          .sort((x, y) => (x.amount === cents ? 0 : 1) - (y.amount === cents ? 0 : 1) || days(x.date, date) - days(y.date, date))[0];
+        if (m) {
+          m.used = true; settled++;
+          stmts.push(env.DB.prepare(
+            "UPDATE transactions SET ext_id=?, date=?, raw=?, amount=?, bank_pending=0, gmail_checked=CASE WHEN amount!=? AND item='' THEN NULL ELSE gmail_checked END WHERE id=?"
+          ).bind(extId, date, raw, cents, cents, m.id));
+          continue;
+        }
+      }
       // money coming in (refunds, paychecks, transfers in) is stored but hidden
       const status = cents > 0 ? 'pending' : 'ignored';
       stmts.push(env.DB.prepare(
-        "INSERT INTO transactions(ext_id,account_id,date,store,item,raw,amount,status,source) VALUES(?,?,?,?,?,?,?,?,'simplefin') " +
-        // restores exact cents on rows that were once stored rounded up to the dollar; nothing else is touched
-        "ON CONFLICT(ext_id) DO UPDATE SET amount=excluded.amount WHERE transactions.amount != excluded.amount AND transactions.amount = ((excluded.amount + 99) / 100) * 100"
-      ).bind(`${a.id}:${t.id}`, a.id, date, t.payee || cleanStore(raw), '', raw, cents, status));
+        "INSERT INTO transactions(ext_id,account_id,date,store,item,raw,amount,status,source,bank_pending) VALUES(?,?,?,?,?,?,?,?,'simplefin',?) " +
+        // a row still pending at the bank follows the bank (amount, date, posting);
+        // otherwise only restores exact cents on rows that were once stored rounded up to the dollar
+        "ON CONFLICT(ext_id) DO UPDATE SET " +
+        "amount=CASE WHEN transactions.bank_pending=1 OR (transactions.amount != excluded.amount AND transactions.amount = ((excluded.amount + 99) / 100) * 100) THEN excluded.amount ELSE transactions.amount END, " +
+        "date=CASE WHEN transactions.bank_pending=1 THEN excluded.date ELSE transactions.date END, " +
+        "bank_pending=excluded.bank_pending"
+      ).bind(extId, a.id, date, t.payee || cleanStore(raw), '', raw, cents, status, isPending));
     }
+  }
+  // pending charges the bank dropped (cancelled holds) go away, unless you already worked on them
+  const drop = gone.filter((w) => !w.used && w.date >= startDate).map((w) => w.id);
+  for (let i = 0; i < drop.length; i += 90) {
+    const part = drop.slice(i, i + 90);
+    stmts.push(env.DB.prepare(
+      `DELETE FROM transactions WHERE id IN (${part.map(() => '?').join(',')}) AND bank_pending=1 AND rating IS NULL AND trip_set=0 AND note='' ` +
+      "AND my_share IS NULL AND refund_of IS NULL AND NOT EXISTS (SELECT 1 FROM transactions r WHERE r.refund_of=transactions.id) " +
+      "AND ((amount>0 AND status='pending') OR (amount<=0 AND category_id IS NULL))").bind(...part));
   }
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
   await setSetting(env, 'last_sync', String(Date.now()));
   await resuggest(env);
-  return { ok: true, seen, errors: data.errors || [] };
+  return { ok: true, seen, pending: pendingSeen, settled, errors: data.errors || [] };
 }
 
 // ---------- Gmail receipts ----------
@@ -792,7 +842,7 @@ async function api(req, env, url) {
     const [cats, accts, txs, conn, last] = await Promise.all([
       env.DB.prepare('SELECT * FROM categories ORDER BY tab, sort, id').all(),
       env.DB.prepare('SELECT * FROM accounts ORDER BY org, name').all(),
-      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source,trip_id,trip_set,my_share,(SELECT -SUM(r.amount) FROM transactions r WHERE r.refund_of=transactions.id) refunded,(SELECT COUNT(*) FROM transactions r WHERE r.refund_of=transactions.id AND r.source='refund_manual') manual_refund FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
+      env.DB.prepare("SELECT id,account_id,date,store,item,raw,amount,tab,category_id,rating,note,status,skip_suggested,confidence,source,trip_id,trip_set,my_share,bank_pending,(SELECT -SUM(r.amount) FROM transactions r WHERE r.refund_of=transactions.id) refunded,(SELECT COUNT(*) FROM transactions r WHERE r.refund_of=transactions.id AND r.source='refund_manual') manual_refund FROM transactions WHERE status!='ignored' ORDER BY date DESC, id DESC").all(),
       getSetting(env, 'simplefin_url'),
       getSetting(env, 'last_sync'),
     ]);
