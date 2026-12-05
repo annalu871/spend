@@ -497,6 +497,7 @@ function viewTrips() {
     </div>
     <div class="seg rating rate1 triprate" role="group" aria-label="the trip overall">${RATINGS.map(([v, l]) => `<button type="button" data-act="triprate" data-id="${tr.id}" data-v="${v}" class="r${v} ${String(tr.rating) === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${cats.length ? `<div class="chips">${cats.map(([id, amt]) => `<span class="chip">${esc(catById(id)?.name || 'other')}<span class="amt num">${show(amt)}</span></span>`).join('')}</div>` : ''}
+    ${acceptBanner(rows)}
     ${list.length ? `<div class="list">${list.map((t) => rowHtml(t, true)).join('')}</div>`
       : '<div class="empty">Nothing on this trip yet. Purchases that clearly belong to it (a flight, a hotel, a place there) are added by what was bought, not by date; to add anything else, open it and pick this trip.</div>'}`;
 }
@@ -794,7 +795,7 @@ const nameKey = (r) => String(r.store || r.raw || '').toLowerCase().replace(/[^a
 // deposits by the same name, and for a refund, the spending category of purchases from that store.
 function incGuess(r) {
   const k = nameKey(r);
-  if (!k) return null;
+  if (!k || r.no_guess) return null;
   const c = catById(r.category_id);
   if (isRefundCat(c)) {
     const buy = S.data.transactions.find((t) => t.status === 'confirmed' && t.paid > 0 && catById(t.category_id) && nameKey(t) === k);
@@ -830,6 +831,11 @@ async function setIncCat(r, c) {
   await api('/tx/' + r.id, { method: 'PATCH', body });
   await load();
 }
+// accept or reject every guess among the deposits on screen
+function incBanner(rows) {
+  const ids = rows.filter((r) => incGuess(r)).map((r) => r.id);
+  return ids.length ? `<div class="banner"><span><b>${ids.length}</b> deposit${ids.length === 1 ? ' has' : 's have'} a guess</span><span class="banner-btns"><button class="btn small ghost" data-act="rejectall" data-ids="${ids.join(',')}">Reject all</button><button class="btn small" data-act="incacceptall" data-ids="${ids.join(',')}">Accept all</button></span></div>` : '';
+}
 // deposits still to sort: no income category yet
 const incToReview = () => incomeRows().filter((r) => !catById(r.category_id));
 function viewIncome() {
@@ -851,6 +857,7 @@ function viewIncome() {
       ${byCat.has(null) && cs.length ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" role="tab" aria-selected="${S.cat === 'none'}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="income" aria-label="New category">+</button>
     </div>
+    ${incBanner(list)}
     ${list.length ? `${sortBar(INC_SORTS, incSort)}<div class="list">${[...list].sort((a, b) => (incSort === 'cost' ? Math.abs(b.amount) - Math.abs(a.amount) : 0) || b.date.localeCompare(a.date) || b.id - a.id).map(row).join('')}</div>`
       : `<div class="empty">Nothing came in for ${periodLabel()}.<br>Deposits from your bank show up here. Card payments and moves between your own accounts are left out.</div>`}`;
 }
@@ -1159,6 +1166,12 @@ function viewSettings() {
       <div style="margin-top:12px"><input type="file" id="bimp-file" accept=".csv,text/csv,.pdf,application/pdf" multiple></div>
       <div id="bimp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
     </div>
+    <div class="section">
+      <h3>Import from Venmo</h3>
+      <p>Venmo payments come in from Gmail as they happen. For older ones, open venmo.com, go to Statements, and download a CSV for each month (several at once is fine). Money you sent comes in to review; money you got pays back a split purchase or shows as income. Payments already here are skipped.</p>
+      <div style="margin-top:12px"><input type="file" id="vimp-file" accept=".csv,text/csv" multiple></div>
+      <div id="vimp-preview" style="font-size:14px;color:var(--muted);margin-top:10px"></div>
+    </div>
     <div class="section"><button class="btn ghost small" data-act="logout">Sign out</button></div>`;
 }
 
@@ -1426,6 +1439,43 @@ function parseStatement(lines) {
   const checking = twoCols > out.length / 2 || /checking/i.test(text) && !/opening\/closing date/i.test(text);
   return { rows: out, negSpend: checking, single: true, skipped: 0, from, to };
 }
+// Venmo statements: a few lines of account info, then a table with Datetime, Type, Status, Note, From, To
+// and "Amount (total)" written like "- $12.50". Transfers to and from the bank are left out; the person
+// on the other side is whichever of From / To isn't you (the name on most rows).
+function venmoRows(text) {
+  const rows = parseCSV(text.replace(/^\uFEFF/, ''));
+  const hi = rows.findIndex((r) => r.some((c) => /^datetime$/i.test(c.trim())) && r.some((c) => /^amount \(total\)$/i.test(c.trim())));
+  if (hi < 0) return null;
+  const col = (n) => rows[hi].findIndex((c) => c.trim().toLowerCase() === n);
+  const [cId, cDt, cTy, cSt, cNo, cFr, cTo, cAm] = ['id', 'datetime', 'type', 'status', 'note', 'from', 'to', 'amount (total)'].map(col);
+  const body = rows.slice(hi + 1).filter((r) => r[cDt] && /^\d{4}-\d\d-\d\d/.test(r[cDt].trim()) && r[cAm]);
+  const count = new Map();
+  for (const r of body) for (const c of [cFr, cTo]) { const n = (r[c] || '').trim(); if (n) count.set(n, (count.get(n) || 0) + 1); }
+  const me = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return body.filter((r) => !/transfer/i.test(r[cTy] || '') && !/fail|cancel|pending/i.test(r[cSt] || '')).map((r) => {
+    const s = r[cAm].replace(/\s/g, ''), cents = Math.round(parseFloat(s.replace(/[^\d.]/g, '')) * 100);
+    const dir = s.startsWith('-') ? 'out' : 'in';
+    const from = (r[cFr] || '').trim(), to = (r[cTo] || '').trim();
+    const name = from === me ? to : to === me ? from : dir === 'out' ? to : from;
+    return { id: (r[cId] || '').trim(), date: r[cDt].trim().slice(0, 10), dir, name, amount: cents, note: (r[cNo] || '').trim() };
+  }).filter((r) => r.amount > 0);
+}
+async function runVenmoImport(files) {
+  const prev = $('#vimp-preview');
+  const rows = [];
+  for (const f of files) { const r = venmoRows(await f.text()); if (!r) { prev.textContent = `${f.name} doesn't look like a Venmo statement.`; return; } rows.push(...r); }
+  const out = rows.filter((r) => r.dir === 'out'), inn = rows.filter((r) => r.dir === 'in');
+  prev.innerHTML = `Found <b>${out.length}</b> sent (${money(out.reduce((a, r) => a + r.amount, 0), false)}) and <b>${inn.length}</b> received (${money(inn.reduce((a, r) => a + r.amount, 0), false)}).
+    <div style="margin-top:10px"><button class="btn small" id="vimp-go">Import</button></div>`;
+  $('#vimp-go').onclick = async () => {
+    try {
+      $('#vimp-go').disabled = true;
+      const r = await api('/venmo/import', { body: { rows } });
+      toast(`Added ${r.added} sent and ${r.income} income${r.dupes ? ` · ${r.dupes} already here` : ''}`);
+      $('#vimp-file').value = ''; prev.textContent = ''; await load();
+    } catch (e) { toast(e.message); $('#vimp-go').disabled = false; }
+  };
+}
 async function runBankImport(files) {
   const prev = $('#bimp-preview');
   let res;
@@ -1557,6 +1607,10 @@ document.addEventListener('click', async (e) => {
       else { await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'confirmed', ...tg } }); toast(`Confirmed · ${catById(t.category_id).name}`); }
       await load();
     }
+    else if (a === 'incacceptall') {
+      const rows = el.dataset.ids.split(',').map((id) => incById(Number(id))).filter(Boolean).map((r) => { const c = incGuess(r)?.cat; return c && (c.tab === 'income' ? { id: r.id, category_id: c.id } : { id: r.id, category_id: c.id, tab: c.tab }); }).filter(Boolean);
+      await api('/tx/bulk-cat', { body: { rows } }); toast(`Accepted ${rows.length}`); await load();
+    }
     else if (a === 'rejectall') { const ids = el.dataset.ids.split(',').map(Number); if (!confirm(`Reject ${ids.length} guess${ids.length === 1 ? '' : 'es'}? They stay to review with no guess.`)) return; await api('/tx/reject-guesses', { body: { ids } }); S.sel = null; toast('Rejected'); await load(); }
     else if (a === 'confirmall') { const ids = el.dataset.ids ? el.dataset.ids.split(',').map(Number) : undefined; await api('/tx/confirm-all', { body: ids ? { ids } : {} }); S.sel = null; toast('Accepted'); await load(); }
     else if (a === 'addcat') {
@@ -1637,6 +1691,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
   if (e.target.dataset.act === 'modepick') { S.mode = e.target.value; localStorage.mode = S.mode; render(); return; }
   if (e.target.id === 'bimp-file' && e.target.files[0]) runBankImport([...e.target.files]);
+  if (e.target.id === 'vimp-file' && e.target.files[0]) runVenmoImport([...e.target.files]);
   if (e.target.dataset.act === 'renametab') {
     const { tab, f } = e.target.dataset; const v = e.target.value.trim();
     if (f === 'label' && !v) { e.target.value = tabMeta(tab).label; return; }
