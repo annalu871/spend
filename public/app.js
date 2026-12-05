@@ -437,7 +437,7 @@ function viewTrips() {
     const card = (x) => {
       const rows = tripTx(x.id);
       const total = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
-      const pend = rows.filter((t) => t.status === 'pending').length;
+      const pend = rows.filter((t) => t.status === 'pending' || (t.trip_id && !t.trip_set)).length; // purchases or trip guesses to check
       return `<button class="tripcard ${x.done ? 'done' : ''}" data-act="trip" data-id="${x.id}">
         <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${tripDates(x)} · ${rows.length} purchase${rows.length === 1 ? '' : 's'}${pend ? ` · ${pend} to review` : ''}</span></span>
         <span class="amount num">${show(total)}</span>${tripRate(x)}</button>`;
@@ -461,9 +461,10 @@ function viewTrips() {
       <div class="trips">${list.map(fn).join('')}</div>` : '');
     // past trips: one line each (start month, length), a card per year
     const short = (x) => {
-      const total = tripTx(x.id).filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
+      const rows = tripTx(x.id), total = rows.filter((t) => t.status === 'confirmed').reduce((a, t) => a + t.amount, 0);
+      const pend = rows.filter((t) => t.status === 'pending' || (t.trip_id && !t.trip_set)).length;
       return `<button class="tripcard short ${x.done ? 'done' : ''}" data-act="trip" data-id="${x.id}">
-        <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${MONTHS[Number(x.start_date.slice(5, 7)) - 1]} · ${tripDays(x)}d</span></span>
+        <span class="main"><span class="store">${esc(x.name)}</span><span class="sub">${MONTHS[Number(x.start_date.slice(5, 7)) - 1]} · ${tripDays(x)}d${pend ? ` · <b class="rev">${pend} to review</b>` : ''}</span></span>
         <span class="amount num">${show(total)}</span>${tripRate(x)}</button>`;
     };
     const years = [...new Set(before.map((x) => x.start_date.slice(0, 4)))];

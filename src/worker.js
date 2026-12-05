@@ -717,41 +717,63 @@ async function matchVenmo(env) {
 // yourself (trip_set=1) is left as you set it, and so is anything on a completed trip.
 const TRIP_BATCH = 40;
 const TRIP_CALLS = 2;
+// What you'd book ahead for a trip: these can go on it even when charged weeks before (or settled after).
+const BOOKED = /airline|airways|air lines|\bair\b|flight|jetblue|delta|united|southwest|alaska air|spirit|frontier|lufthansa|emirates|air india|indigo|vistara|ryanair|easyjet|booking\.com|\bbkg\b|hotel|airbnb|expedia|agoda|hostel|vrbo|resort|marriott|hilton|hyatt|\bihg\b|motel|\binn\b|trip\.com|kiwi\.com|makemytrip|hopper|amtrak|\brail|train|irctc|eurostar|sncf|trenitalia|renfe|\bjr\b|shinkansen|viator|getyourguide|klook|tour|class|museum|monument|visa\b|evisa|e-visa|vfs|embassy|hertz|avis|enterprise rent|sixt|car rental|rental car|ferry|cruise/i;
+const isWorkTrip = (tr) => /work|conference|offsite|business|summit/i.test(`${tr.name} ${tr.type || ''}`);
+const TRIP_V = 'v2'; // bump when the rules change: guesses not yet confirmed are made again
 async function aiTrips(env) {
-  const { results: trips } = await env.DB.prepare('SELECT id, name FROM trips WHERE done=0 ORDER BY id').all();
-  const open = new Set(trips.map((t) => t.id));
-  const sig = trips.map((t) => `${t.id}:${t.name}`).join(',');
+  const { results: trips } = await env.DB.prepare('SELECT t.id, t.name, t.start_date, t.end_date, c.name type FROM trips t LEFT JOIN categories c ON c.id=t.category_id WHERE t.done=0 ORDER BY t.id').all();
+  const open = new Map(trips.map((t) => [t.id, t]));
+  const sig = TRIP_V + trips.map((t) => `${t.id}:${t.name}:${t.start_date}:${t.end_date}:${t.type || ''}`).join(',');
   const { results } = await env.DB.prepare(
-    "SELECT id, store, item, raw, trip_id, trip_key FROM transactions WHERE trip_set=0 AND status!='ignored' AND amount>0 ORDER BY date DESC").all();
+    "SELECT id, date, store, item, raw, trip_id, trip_key FROM transactions WHERE trip_set=0 AND status!='ignored' AND amount>0 ORDER BY date DESC").all();
+  // Which trips a purchase could be on, by date. During the trip (a day either side for travel days), anything
+  // can be asked about; before it (up to 10 months) or soon after (a month), only things you'd book ahead.
+  const day = (d) => Date.parse(d + 'T12:00:00Z') / 864e5;
+  const fits = (t, tr) => {
+    const d = day(t.date), a = day(tr.start_date), b = day(tr.end_date);
+    if (d >= a - 1 && d <= b + 1) return true;
+    return BOOKED.test(`${t.store} ${t.item || ''} ${t.raw}`) && d >= a - 300 && d <= b + 30;
+  };
+  const candidates = (t) => trips.filter((tr) => fits(t, tr));
+  const doneTrips = new Map((await env.DB.prepare('SELECT id, start_date, end_date FROM trips WHERE done=1').all()).results.map((x) => [x.id, x]));
   const groups = new Map();
   const clear = [];
   for (const t of results) {
-    if (t.trip_id != null && !open.has(t.trip_id)) continue; // on a completed trip: leave it
-    if (!trips.length) { if (t.trip_id != null) clear.push(t.id); continue; }
-    const g = `${t.store.toLowerCase()}|${(t.item || '').toLowerCase()}|${storeKey(t.raw)}`;
-    const key = fnv(`${g}|${sig}`);
+    if (t.trip_id != null && !open.has(t.trip_id)) {
+      // a guess on a completed trip stays, unless the rules above rule it out
+      const tr = doneTrips.get(t.trip_id);
+      if (tr && !fits(t, tr) && t.trip_key !== 'done-' + TRIP_V) clear.push([t.id, 'done-' + TRIP_V]);
+      continue;
+    }
+    const cand = candidates(t);
+    const key = fnv(`${t.store}|${t.item || ''}|${storeKey(t.raw)}|${t.date}|${cand.map((c) => c.id).join(',')}|${sig}`);
     if (t.trip_key === key) continue;
-    if (!groups.has(g)) groups.set(g, { t, key, ids: [] });
-    groups.get(g).ids.push(t.id);
+    if (!cand.length) { if (t.trip_id != null) clear.push([t.id, key]); continue; } // no trip it could be on: not asked, and any old guess goes
+    const during = cand.filter((tr) => day(t.date) >= day(tr.start_date) - 1 && day(t.date) <= day(tr.end_date) + 1).map((tr) => tr.id);
+    const g = `${t.store.toLowerCase()}|${(t.item || '').toLowerCase()}|${storeKey(t.raw)}|${cand.map((c) => c.id).join(',')}|${during.join(',')}`;
+    if (!groups.has(g)) groups.set(g, { t, key, ids: [], cand, during });
+    const gr = groups.get(g); gr.ids.push(t.id); gr.keys = (gr.keys || []).concat([[t.id, key]]);
   }
-  for (let i = 0; i < clear.length; i += 90) {
-    const part = clear.slice(i, i + 90);
-    await env.DB.prepare(`UPDATE transactions SET trip_id=NULL WHERE id IN (${part.map(() => '?').join(',')})`).bind(...part).run();
-  }
+  const cs = clear.map(([id, key]) => env.DB.prepare('UPDATE transactions SET trip_id=NULL, trip_key=? WHERE id=?').bind(key, id));
+  for (let i = 0; i < cs.length; i += 100) await env.DB.batch(cs.slice(i, i + 100));
   const todo = [...groups.values()];
   if (!todo.length) return { asked: 0, remaining: 0 };
-  const system = `You decide whether a person's purchases belong to one of their trips, judging only by what was bought and where.
-Trips (id: name):
-${trips.map((t) => `${t.id}: ${t.name}`).join('\n')}
+  const system = `You decide whether a person's purchases belong to one of their trips. Be very conservative: when in doubt, leave it off.
+Trips (id: name, dates, kind):
+${trips.map((t) => `${t.id}: ${t.name}, ${t.start_date} to ${t.end_date}, ${isWorkTrip(t) ? 'WORK trip' : 'personal trip'}`).join('\n')}
 
-Pick a trip only when the store or item clearly ties the purchase to it: a flight, hotel, rental or tour for that place, or a store, restaurant or transit system located there. Everyday purchases (groceries, rent, subscriptions, online orders, local spots, gas) are not on a trip. When unsure, leave it off.
+What counts for a personal trip, for example for India: the flights there and back, hotels and stays, tours, classes and activities booked there (a cooking class, a food tour, a city tour), and visas, trains and monument or museum entry. Nothing else: no restaurants, cafes, groceries, taxis, ubers or local transit, shopping, online orders or subscriptions, even during the trip.
+A purchase made before or after the trip's dates only counts if it is a flight, a stay, a train, a tour or class, a visa or a rental booked for that trip and clearly for that place.
+WORK trips also include meals, coffee and local transport (taxis, ubers, transit) in that city during the trip dates, since those get reimbursed. Never apply that to personal trips.
+Each purchase lists the trips it could be on; pick only from those, and only when the store or item clearly ties it to that trip's place.
 Reply with only a JSON array listing just the purchases that belong to a trip, no other text: [{"n":3,"t":2}]. Reply [] if none do.`;
   const batches = [];
   for (let i = 0; i < todo.length && batches.length < TRIP_CALLS; i += TRIP_BATCH) batches.push(todo.slice(i, i + TRIP_BATCH));
   const stmts = [];
   let asked = 0;
   await Promise.all(batches.map(async (batch) => {
-    const list = batch.map(({ t }, i) => `${i + 1}. ${t.store}${t.item ? ` | item: ${t.item}` : ''} | bank text: ${t.raw}`).join('\n');
+    const list = batch.map(({ t, cand, during }, i) => `${i + 1}. ${t.date} | ${t.store}${t.item ? ` | item: ${t.item}` : ''} | bank text: ${t.raw} | could be on: ${cand.map((c) => `${c.id}${during.includes(c.id) ? ' (during it)' : ' (outside its dates)'}`).join(', ')}`).join('\n');
     let out;
     try {
       out = await env.AI.run(GUESS_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: list }], max_tokens: 12 * batch.length + 50 });
@@ -763,12 +785,11 @@ Reply with only a JSON array listing just the purchases that belong to a trip, n
     const byN = new Map((Array.isArray(arr) ? arr : []).map((o) => [Number(o?.n), Number(o?.t)]));
     asked += batch.length;
     batch.forEach((g, i) => {
-      const tid = open.has(byN.get(i + 1)) ? byN.get(i + 1) : null;
-      for (let j = 0; j < g.ids.length; j += 90) {
-        const part = g.ids.slice(j, j + 90);
-        stmts.push(env.DB.prepare(`UPDATE transactions SET trip_id=?, trip_key=? WHERE id IN (${part.map(() => '?').join(',')})`)
-          .bind(tid, g.key, ...part));
-      }
+      // only a trip it could be on, and outside the dates only something booked ahead (whatever the AI said)
+      let tid = byN.get(i + 1);
+      const tr = g.cand.find((c) => c.id === tid);
+      if (!tr || (!g.during.includes(tid) && !BOOKED.test(`${g.t.store} ${g.t.item || ''} ${g.t.raw}`))) tid = null;
+      for (const [id, key] of g.keys) stmts.push(env.DB.prepare('UPDATE transactions SET trip_id=?, trip_key=? WHERE id=?').bind(tid, key, id));
     });
   }));
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));

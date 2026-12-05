@@ -537,3 +537,4 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
   background-position: right 8px center, right 4px center; background-size: 4px 4px; background-repeat: no-repeat; }
 .modepick:hover { background-color: var(--line); }
+.tripcard .rev { font-weight: 500; color: var(--ink); }
