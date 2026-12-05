@@ -1565,12 +1565,20 @@ function renderLogin() {
 
 const gmailReturn = new URLSearchParams(location.search).get('gmail');
 if (gmailReturn) { history.replaceState(null, '', '/'); S.view = 'settings'; }
-load().then(() => {
+// first load: if the server can't answer, say so and try again (instead of a blank page)
+async function start(tries = 0) {
+  try { await load(); }
+  catch (err) {
+    if (err.message === 'signed out') return;
+    if (!S.data) $('#app').innerHTML = `<div class="empty loadfail">couldn't load your spending${tries < 5 ? ', trying again…' : '. pull to refresh in a minute.'}<small>${esc(err.message)}</small></div>`;
+    if (tries < 5) setTimeout(() => start(tries + 1), 1500 * (tries + 1));
+    return;
+  }
   if (S.view === 'settings') fillImportCats();
   const msg = { expired: 'Gmail sign-in timed out. Try again.', cancelled: 'Gmail not connected', failed: "Google didn't finish connecting. Try again." }[gmailReturn];
   if (msg) toast(msg);
-  // catch up on receipts the daily sync didn't get to; loud right after connecting
-  runGmail(gmailReturn === 'connected');
-  runVenmo();
-  runGuess();
-}).catch(() => {});
+  // catch up on receipts the daily sync didn't get to (loud right after connecting), then Venmo, then guesses:
+  // one after another, so opening the app doesn't send the database a burst of work all at once
+  try { await runGmail(gmailReturn === 'connected'); await runVenmo(); await runGuess(); } catch {}
+}
+start();

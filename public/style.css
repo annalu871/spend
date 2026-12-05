@@ -512,3 +512,6 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .subtabs .chip:first-child { padding-left: 4px; }
 /* home: sort tabs on the left, rounding on the right, above the tab cards */
 .hsort-row { margin: 0 0 12px; }
+
+.loadfail { margin-top: 30vh; text-align: center; }
+.loadfail small { display: block; margin-top: 6px; font-size: 12px; color: var(--faint); }
