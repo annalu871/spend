@@ -720,12 +720,13 @@ const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 
 // ---------- API ----------
 // ai insights: what the coach is asked for (tested against llama 3.3 70b with a realistic month of food spending)
-const INSIGHTS_PROMPT = `You are a sharp, friendly personal-finance coach reviewing one tab of someone's spending tracker for one period.
-Pick the 2 to 4 insights that matter most for this tab this period, using judgment: only what is genuinely worth their attention, most important first. Do not cover a checklist or write one bullet per kind of thing. Good candidates: a big shift from the previous period and what drove it, one week, day or weekend that ran much heavier than the rest, an out-of-pattern purchase or a store showing up far more, spending they rated regret or meh, and a concrete way to save with a rough dollar amount (never more than was spent there).
-Each insight is an object {"h": headline, "t": detail}:
-- h: 2 to 5 lowercase words stating the takeaway itself, written fresh for this data (for a gym tab it might be "class packs went unused" or "late fees add up"). Never a category name alone, and never a label like "pattern", "change" or "save".
-- t: one plain lowercase sentence of 12 to 25 words with the specific numbers, stores, dates or categories behind it, and what to do about it when there is something to do.
-Be exact: use only numbers, names and dates from the summary, never invent any, and only say a day is in a week if its date falls inside that week's range. Fewer, sharper insights beat more.
+const INSIGHTS_PROMPT = `You are a sharp, friendly personal-finance coach reviewing one tab of someone's spending tracker for one period (sometimes filtered to one category).
+Give the 2 to 3 takeaways that matter most this period, most important first. Think first about which few stories explain the spending (a store or habit that grew, a heavy week or day, money spent on things they rated regret or meh), then write each story once, combining its facts. If the same store or week shows up in several facts (big spend, growth, regret ratings, a heavy day), it is ONE takeaway that mentions all of them.
+Every takeaway must end with a concrete move and a realistic round amount they could save (never more than was spent there), unless it is purely good news.
+Each takeaway is an object {"h": headline, "t": detail}:
+- h: 6 to 14 lowercase words: the story plus the move, e.g. "gym class packs went mostly unused, skipping one saves about $120".
+- t: 8 to 20 lowercase words of supporting numbers, stores or dates, e.g. "bought 3 packs for $360 but booked 4 classes; 2 packs rated regret".
+Talk in round, easy numbers ("about $500", "$40 a week", "a third"). Use only numbers, names and dates from the summary; never invent any.
 Reply with only a JSON array of these objects.`;
 
 async function api(req, env, url) {
@@ -1073,7 +1074,7 @@ async function api(req, env, url) {
     let bullets = [];
     try { bullets = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('insights parse', ans.slice(0, 200)); }
     const clip = (x, n) => String(x || '').trim().replace(/\.$/, '').slice(0, n);
-    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 60), t: clip(b.t, 240) } : null)).filter((b) => b && b.h && b.t).slice(0, 4);
+    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 120), t: clip(b.t, 240) } : null)).filter((b) => b && b.h && b.t).slice(0, 4);
     if (bullets.length) await setSetting(env, key, JSON.stringify({ hash, bullets, at: Date.now() }));
     return json({ bullets });
   }

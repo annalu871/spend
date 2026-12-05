@@ -544,20 +544,28 @@ function periodBar() {
 // The page sends a compact summary of the tab for the period; the worker asks the AI for bullets and
 // keeps the answer until the numbers change. Collapsing the card is remembered in this browser.
 const RATE_WORD = ['regret', 'meh', 'good', 'worth it'];
-const usd = (c) => '$' + Math.round(c / 100).toLocaleString();
+const usd = (c) => { const v = Math.abs(c / 100), step = v < 20 ? 1 : v < 100 ? 5 : v < 1000 ? 10 : v < 10000 ? 50 : 100; return '$' + (Math.round(v / step) * step).toLocaleString(); };
+// a work trip is paid back by the company, so it's left out of insights
+const reimbursed = (t) => (t.trip_id && /\bwork\b/i.test(tripById(t.trip_id)?.name || '')) || /work trip/i.test(`${t.item || ''} ${t.note || ''}`);
+// the filters on screen (category chip, $20+ only); insights follow them
+const insFilter = (tab) => (tab === 'trips' ? (t) => true : (t) => (S.cat == null || (S.cat === 'none' ? t.category_id == null : t.category_id === S.cat)) && (!S.min20 || t.amount >= 2000));
+const insKey = (tab) => `${tab}|${S.mode}|${S.y}|${S.m}${tab === 'trips' ? '' : `|${S.cat ?? ''}|${S.min20 ? 1 : 0}`}`;
 function insightSummary(tab) {
   const P = prevPeriod();
-  const tx = S.data.transactions.filter((t) => t.status === 'confirmed' && !outOfLog(t) && (tab === 'trips' ? onTrip(t) : t.tab === tab && !onTrip(t)));
+  const f = insFilter(tab);
+  const tx = S.data.transactions.filter((t) => t.status === 'confirmed' && !outOfLog(t) && !reimbursed(t) && f(t) && (tab === 'trips' ? onTrip(t) : t.tab === tab && !onTrip(t)));
   const now = tx.filter((t) => amt(t) > 0), before = P ? tx.filter((t) => amtIn(t, S.mode, P.y, P.m) > 0) : [];
   if (!now.length) return null;
   const sum = (rows, f) => rows.reduce((a, t) => a + f(t), 0);
   const prevAmt = (t) => (P ? amtIn(t, S.mode, P.y, P.m) : 0);
   const name = (t) => `${t.store || t.raw || '?'}${t.item ? ` (${t.item})` : ''}`;
   const groups = tab === 'trips'
-    ? (S.data.trips || []).map((x) => ({ n: x.name, f: (t) => t.trip_id === x.id }))
+    ? (S.data.trips || []).filter((x) => !/\bwork\b/i.test(x.name)).map((x) => ({ n: x.name, f: (t) => t.trip_id === x.id }))
     : [...catsFor(tab).map((c) => ({ n: c.name, f: (t) => t.category_id === c.id })), { n: 'uncategorized', f: (t) => t.category_id == null || !catById(t.category_id) }];
   const L = [];
   L.push(`Tab: ${tabMeta(tab).label}${tabMeta(tab).hint ? ` (${tabMeta(tab).hint})` : ''}. Period: ${periodLabel()}${P ? `, compared with ${P.label}` : ''}.`);
+  if (tab !== 'trips' && (S.cat != null || S.min20)) L.push(`Looking only at ${S.cat == null ? 'all categories' : S.cat === 'none' ? 'uncategorized purchases' : `the ${catById(S.cat)?.name} category`}${S.min20 ? ', purchases of $20 or more' : ''}.`);
+  L.push('Amounts are rounded.');
   L.push(`Total: ${usd(sum(now, amt))} over ${now.length} purchases${P ? `; previous period ${usd(sum(before, prevAmt))} over ${before.length}` : ''}.`);
   L.push(`By ${tab === 'trips' ? 'trip' : 'category'} (now${P ? ' | before' : ''} | purchases now):`);
   for (const g of groups) {
@@ -596,7 +604,7 @@ const insFold = () => localStorage.insFold === '1';
 function insightsBox(tab) {
   const summary = insightSummary(tab);
   if (!summary) return '';
-  const key = `${tab}|${S.mode}|${S.y}|${S.m}`, hash = strHash(summary);
+  const key = insKey(tab), hash = strHash(summary);
   S.ins = S.ins || {};
   const c = S.ins[key];
   if (!insFold() && (!c || (c.hash !== hash && !c.loading))) fetchInsights(tab, key, hash, summary, false);
@@ -610,7 +618,7 @@ function insightsBox(tab) {
 async function fetchInsights(tab, key, hash, summary, force) {
   S.ins[key] = { ...(S.ins[key] || {}), loading: true, hash };
   try {
-    const r = await api('/insights', { body: { tab, period: `${S.mode}|${S.y}|${S.m}`, hash, summary, force } });
+    const r = await api('/insights', { body: { tab, period: key.slice(tab.length + 1), hash, summary, force } });
     S.ins[key] = { hash, bullets: r.bullets || [] };
     if (!S.ins[key].bullets.length) S.ins[key] = { hash, error: 'No insights yet.' };
   } catch (e) { S.ins[key] = { hash, error: 'Insights are unavailable right now.' }; }
@@ -635,7 +643,6 @@ function viewTab(tab) {
   return `
     <div class="top"><h1>${esc(meta.label)}</h1><div class="row-flex">${selectBtn()}${roundToggle()}</div></div>
     ${periodBar()}
-    ${insightsBox(tab)}
     <div class="summary">
       <div class="total num">${show(total)}<small>${esc(meta.hint)}${pendingAmt ? ` · +${show(pendingAmt)} to review` : ''}${hiddenAmt ? ` · ${show(hiddenAmt)} hidden` : ''}${tripAmt ? ` · ${show(tripAmt)} on trips` : ''}</small></div>
       ${worthBox(confirmed, [tab])}
@@ -646,8 +653,10 @@ function viewTab(tab) {
       ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="${tab}">+ category</button>
     </div>
+    ${list.length ? sortBar() : ''}
+    ${insightsBox(tab)}
     ${acceptBanner(shown)}
-    ${list.length ? sortBar() + (shown.length ? sortedList(shown) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
+    ${list.length ? (shown.length ? sortedList(shown) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
 }
 
 // ---------- home: money in, money out, and the target areas ----------
@@ -1275,7 +1284,7 @@ document.addEventListener('click', async (e) => {
     else if (a === 'menuclose') { S.menu = false; render(); }
     else if (a === 'insfold') { localStorage.insFold = insFold() ? '0' : '1'; render(); }
     else if (a === 'insrefresh') {
-      const tab = el.dataset.tab, summary = insightSummary(tab), key = `${tab}|${S.mode}|${S.y}|${S.m}`;
+      const tab = el.dataset.tab, summary = insightSummary(tab), key = insKey(tab);
       if (summary) { fetchInsights(tab, key, strHash(summary), summary, true); render(); }
     }
     else if (a === 'homesort') { S.homeSort = !S.homeSort; render(); }
