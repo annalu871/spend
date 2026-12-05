@@ -720,14 +720,23 @@ const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 
 // ---------- API ----------
 // ai insights: what the coach is asked for (tested against llama 3.3 70b with a realistic month of food spending)
-const INSIGHTS_PROMPT = `You are a sharp, friendly personal-finance coach reviewing one tab of someone's spending tracker for one period (sometimes filtered to one category).
-Give the 2 to 3 takeaways that matter most this period, most important first. Think first about which few stories explain the spending (a store or habit that grew, a heavy week or day, money spent on things they rated regret or meh), then write each story once, combining its facts. If the same store or week shows up in several facts (big spend, growth, regret ratings, a heavy day), it is ONE takeaway that mentions all of them.
-Every takeaway must end with a concrete move and a realistic round amount they could save (never more than was spent there), unless it is purely good news.
-Each takeaway is an object {"h": headline, "t": detail}:
-- h: 6 to 14 lowercase words: the story plus the move, e.g. "gym class packs went mostly unused, skipping one saves about $120".
-- t: 8 to 20 lowercase words of supporting numbers, stores or dates, e.g. "bought 3 packs for $360 but booked 4 classes; 2 packs rated regret".
-Talk in round, easy numbers ("about $500", "$40 a week", "a third"). Use only numbers, names and dates from the summary; never invent any.
+const INSIGHTS_PROMPT = `You are a warm, sharp personal-finance coach reviewing one tab of someone's spending tracker for one period (sometimes filtered to one category). They rate purchases: regret, meh, good, worth it.
+How they felt matters more than how much they spent. Money rated good or worth it is well spent: never suggest cutting it, however large; you may note it as a win. Savings come only from spending rated regret or meh, or unrated spending at a store or category whose rated purchases are mostly regret or meh. A big or growing total that is mostly happy is not a problem.
+Give the 2 to 3 takeaways that matter most, most important first. Think first about which few stories explain the spending and how they felt about it, then write each story once, combining its facts: a store that is both a big spend and often regretted is ONE takeaway.
+Each takeaway is an object {"h": headline, "t": detail, "save": number or 0}:
+- h: 6 to 14 lowercase words: the story plus the move, e.g. "gym class packs mostly felt meh, skipping one frees up $120".
+- t: 8 to 20 lowercase words of supporting numbers, stores, dates or ratings.
+- save: the round dollar amount they could realistically free up (never more than the regret or meh spending behind it), written the same way in h, e.g. 120; 0 when the takeaway is a win or there is nothing to cut.
+Describe ratings accurately: if only part of a store's spending was rated regret or meh, say "some" or give the amount, not "mostly". Frame savings as an opportunity, never as blame. Talk in round, easy numbers ("about $500", "$40 a week", "a third"). Use only numbers, names and dates from the summary; never invent any.
 Reply with only a JSON array of these objects.`;
+
+// their votes on earlier insights, so new ones lean toward what helped
+function insightsFeedback(fb) {
+  const up = fb.filter((x) => x.vote > 0).slice(-8), down = fb.filter((x) => x.vote < 0).slice(-8);
+  if (!up.length && !down.length) return '';
+  const line = (x) => `- [${x.tab}] ${x.h}. ${x.t}`;
+  return `\n\nThey rated earlier insights. Write more like the helpful ones and avoid what made the others unhelpful (their angle, tone or kind of advice, not their numbers).${up.length ? `\nHelpful:\n${up.map(line).join('\n')}` : ''}${down.length ? `\nNot helpful:\n${down.map(line).join('\n')}` : ''}`;
+}
 
 async function api(req, env, url) {
   const path = url.pathname.replace(/^\/api/, '');
@@ -1055,6 +1064,15 @@ async function api(req, env, url) {
   if (path === '/gmail/match' && method === 'POST') return json(await gmailMatch(env));
   if (path === '/venmo/sync' && method === 'POST') return json(await venmoSync(env));
   // --- ai insights: bullets for one tab and period, kept until the page's summary of it changes ---
+  // 👍 / 👎 on an insight: the last 30 are kept and shown to the AI as what they find useful
+  if (path === '/insights/feedback' && method === 'POST') {
+    const h = String(body.h || '').slice(0, 160), t = String(body.t || '').slice(0, 260), vote = Math.sign(Number(body.vote) || 0);
+    if (!h) return bad('Missing insight');
+    let fb = JSON.parse((await getSetting(env, 'insights_feedback')) || '[]').filter((x) => x.h !== h);
+    if (vote) fb.push({ tab: String(body.tab || '').slice(0, 20), h, t, vote, at: Date.now() });
+    await setSetting(env, 'insights_feedback', JSON.stringify(fb.slice(-30)));
+    return json({ ok: true });
+  }
   if (path === '/insights' && method === 'POST') {
     const tab = String(body.tab || ''), period = String(body.period || ''), hash = String(body.hash || '');
     const summary = String(body.summary || '').slice(0, 6000);
@@ -1064,7 +1082,7 @@ async function api(req, env, url) {
     if (old && old.hash === hash && !body.force) return json({ bullets: old.bullets, cached: true });
     const out = await env.AI.run(GUESS_MODEL, {
       messages: [
-        { role: 'system', content: INSIGHTS_PROMPT },
+        { role: 'system', content: INSIGHTS_PROMPT + insightsFeedback(JSON.parse((await getSetting(env, 'insights_feedback')) || '[]')) },
         { role: 'user', content: summary },
       ],
       max_tokens: 600,
@@ -1074,7 +1092,7 @@ async function api(req, env, url) {
     let bullets = [];
     try { bullets = JSON.parse(ans.slice(ans.indexOf('['), ans.lastIndexOf(']') + 1)); } catch { console.error('insights parse', ans.slice(0, 200)); }
     const clip = (x, n) => String(x || '').trim().replace(/\.$/, '').slice(0, n);
-    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 120), t: clip(b.t, 240) } : null)).filter((b) => b && b.h && b.t).slice(0, 4);
+    bullets = (Array.isArray(bullets) ? bullets : []).map((b) => (b && typeof b === 'object' ? { h: clip(b.h, 120), t: clip(b.t, 240), save: Math.max(0, Math.round(Number(String(b.save ?? 0).replace(/[^0-9.]/g, '')) || 0)) } : null)).filter((b) => b && b.h && b.t).slice(0, 4);
     if (bullets.length) await setSetting(env, key, JSON.stringify({ hash, bullets, at: Date.now() }));
     return json({ bullets });
   }

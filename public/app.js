@@ -562,27 +562,33 @@ function insightSummary(tab) {
   const groups = tab === 'trips'
     ? (S.data.trips || []).filter((x) => !/\bwork\b/i.test(x.name)).map((x) => ({ n: x.name, f: (t) => t.trip_id === x.id }))
     : [...catsFor(tab).map((c) => ({ n: c.name, f: (t) => t.category_id === c.id })), { n: 'uncategorized', f: (t) => t.category_id == null || !catById(t.category_id) }];
+  const sat = (rows) => {
+    const hi = sum(rows.filter((t) => t.rating >= 2), amt), lo = sum(rows.filter((t) => t.rating != null && t.rating <= 1), amt), un = sum(rows.filter((t) => t.rating == null), amt);
+    return [hi && `${usd(hi)} happy`, lo && `${usd(lo)} regret/meh`, un && `${usd(un)} unrated`].filter(Boolean).join(', ');
+  };
   const L = [];
   L.push(`Tab: ${tabMeta(tab).label}${tabMeta(tab).hint ? ` (${tabMeta(tab).hint})` : ''}. Period: ${periodLabel()}${P ? `, compared with ${P.label}` : ''}.`);
   if (tab !== 'trips' && (S.cat != null || S.min20)) L.push(`Looking only at ${S.cat == null ? 'all categories' : S.cat === 'none' ? 'uncategorized purchases' : `the ${catById(S.cat)?.name} category`}${S.min20 ? ', purchases of $20 or more' : ''}.`);
   L.push('Amounts are rounded.');
   L.push(`Total: ${usd(sum(now, amt))} over ${now.length} purchases${P ? `; previous period ${usd(sum(before, prevAmt))} over ${before.length}` : ''}.`);
-  L.push(`By ${tab === 'trips' ? 'trip' : 'category'} (now${P ? ' | before' : ''} | purchases now):`);
+  L.push(`By ${tab === 'trips' ? 'trip' : 'category'} (now${P ? ' | before' : ''} | purchases now | how it felt):`);
   for (const g of groups) {
     const a = now.filter(g.f), b = before.filter(g.f);
-    if (a.length || b.length) L.push(`- ${g.n}: ${usd(sum(a, amt))}${P ? ` | ${usd(sum(b, prevAmt))}` : ''} | ${a.length}`);
+    if (a.length || b.length) L.push(`- ${g.n}: ${usd(sum(a, amt))}${P ? ` | ${usd(sum(b, prevAmt))}` : ''} | ${a.length} | ${sat(a) || 'nothing now'}`);
   }
   const rated = now.filter((t) => t.rating != null);
   if (rated.length) {
     L.push(`Ratings (0 regret, 1 meh, 2 good, 3 worth it) on ${rated.length} of ${now.length} purchases: ${RATE_WORD.map((w, r) => `${w} ${usd(sum(rated.filter((t) => t.rating === r), amt))}`).join(', ')}.`);
     const low = rated.filter((t) => t.rating <= 1).sort((a, b) => amt(b) - amt(a)).slice(0, 6);
-    if (low.length) L.push(`Rated regret or meh: ${low.map((t) => `${name(t)} ${usd(amt(t))} (${RATE_WORD[t.rating]})`).join('; ')}.`);
+    if (low.length) L.push(`Rated regret or meh (where savings come from): ${low.map((t) => `${name(t)} ${usd(amt(t))} (${RATE_WORD[t.rating]})`).join('; ')}.`);
+    const high = rated.filter((t) => t.rating >= 2).sort((a, b) => amt(b) - amt(a)).slice(0, 5);
+    if (high.length) L.push(`Rated good or worth it (money well spent, not to cut): ${high.map((t) => `${name(t)} ${usd(amt(t))} (${RATE_WORD[t.rating]})`).join('; ')}.`);
   } else L.push('No purchases rated yet.');
   const stores = new Map();
-  for (const t of now) { const k = (t.store || t.raw || '?').toLowerCase(); const v = stores.get(k) || { n: t.store || t.raw, c: 0, a: 0, b: 0 }; v.c++; v.a += amt(t); stores.set(k, v); }
+  for (const t of now) { const k = (t.store || t.raw || '?').toLowerCase(); const v = stores.get(k) || { n: t.store || t.raw, c: 0, a: 0, b: 0, rows: [] }; v.c++; v.a += amt(t); v.rows.push(t); stores.set(k, v); }
   for (const t of before) { const v = stores.get((t.store || t.raw || '?').toLowerCase()); if (v) v.b += prevAmt(t); }
   const rep = [...stores.values()].filter((v) => v.c >= 3).sort((a, b) => b.a - a.a).slice(0, 6);
-  if (rep.length) L.push(`Repeat stores: ${rep.map((v) => `${v.n} ${v.c}x ${usd(v.a)}${P ? ` (before ${usd(v.b)})` : ''}`).join('; ')}.`);
+  if (rep.length) L.push(`Repeat stores: ${rep.map((v) => `${v.n} ${v.c}x ${usd(v.a)}${P ? ` (before ${usd(v.b)})` : ''} [${sat(v.rows)}]`).join('; ')}.`);
   const byKey = (f) => { const m = new Map(); for (const t of now) { const k = f(t); const v = m.get(k) || { a: 0, c: 0, items: [] }; v.a += amt(t); v.c++; v.items.push(t); m.set(k, v); } return m; };
   if (S.mode === 'month') {
     const wk = byKey((t) => Math.min(4, Math.floor((Number(t.date.slice(8, 10)) - 1) / 7)));
@@ -601,6 +607,19 @@ function insightSummary(tab) {
 }
 const strHash = (x) => { let h = 5381; for (let i = 0; i < x.length; i++) h = ((h << 5) + h + x.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 const insFold = () => localStorage.insFold === '1';
+// savings read as an opportunity: the amount is green in the headline (added to it if the AI left it out)
+function insLine(b) {
+  const amt = b.save ? '$' + Number(b.save).toLocaleString() : '';
+  const green = (x) => (amt ? esc(x).split(esc(amt)).join(`<span class="ins-save">${esc(amt)}</span>`) : esc(x));
+  const inHead = amt && b.h.includes(amt);
+  return `<b>${green(b.h)}${amt && !inHead ? `, <span class="ins-save">save about ${esc(amt)}</span>` : ''}.</b> ${esc(b.t)}`;
+}
+// 👍 / 👎 on each insight; the worker keeps the votes and shows them to the AI next time
+const insVotes = () => { try { return JSON.parse(localStorage.insVotes || '{}'); } catch { return {}; } };
+const insVoteBtns = (key, i, b) => {
+  const v = insVotes()[b.h] || 0;
+  return `<span class="ins-vote"><button class="${v === 1 ? 'on' : ''}" data-act="insvote" data-key="${esc(key)}" data-i="${i}" data-v="1" aria-pressed="${v === 1}" aria-label="Helpful">👍</button><button class="${v === -1 ? 'on' : ''}" data-act="insvote" data-key="${esc(key)}" data-i="${i}" data-v="-1" aria-pressed="${v === -1}" aria-label="Not helpful">👎</button></span>`;
+};
 function insightsBox(tab) {
   const summary = insightSummary(tab);
   if (!summary) return '';
@@ -610,7 +629,7 @@ function insightsBox(tab) {
   if (!insFold() && (!c || (c.hash !== hash && !c.loading))) fetchInsights(tab, key, hash, summary, false);
   const body = insFold() ? '' : !c || c.loading ? '<div class="ins-wait">reading your spending…</div>'
     : c.error ? `<div class="ins-wait">${esc(c.error)}</div>`
-    : `<ul>${c.bullets.map((b) => `<li>${typeof b === 'string' ? esc(b) : `<b>${esc(b.h)}.</b> ${esc(b.t)}`}</li>`).join('')}</ul>`;
+    : `<ul>${c.bullets.map((b, i) => `<li>${typeof b === 'string' ? esc(b) : insLine(b)}${typeof b === 'string' ? '' : insVoteBtns(key, i, b)}</li>`).join('')}</ul>`;
   return `<div class="insights ${insFold() ? 'folded' : ''}">
     <div class="ins-h"><button class="ins-t" data-act="insfold" aria-expanded="${!insFold()}">✦ insights <span class="caret">${insFold() ? '▸' : '▾'}</span></button>
     ${insFold() || !c || c.loading ? '' : `<button class="ins-r" data-act="insrefresh" data-tab="${tab}" aria-label="Refresh insights">↻</button>`}</div>${body}</div>`;
@@ -652,8 +671,8 @@ function viewTab(tab) {
       ${byCat.has(null) ? `<button class="chip ${S.cat === 'none' ? 'on' : ''}" data-act="cat" data-c="none">other<span class="amt num">${show(byCat.get(null))}</span></button>` : ''}
       <button class="chip add" data-act="addcat" data-tab="${tab}">+ category</button>
     </div>
-    ${list.length ? sortBar() : ''}
     ${insightsBox(tab)}
+    ${list.length ? sortBar() : ''}
     ${acceptBanner(shown)}
     ${list.length ? (shown.length ? sortedList(shown) : '<div class="empty">Nothing $20 or more here.</div>') : `<div class="empty">Nothing here for ${periodLabel()}.<br>Tap + to log something, or connect your bank in settings.</div>`}`;
 }
@@ -1267,6 +1286,14 @@ document.addEventListener('click', async (e) => {
     if (a === 'edittrip') { openTripSheet(tripById(Number(el.dataset.id))); return; }
     if (a === 'menu') { S.menu = !S.menu; render(); }
     else if (a === 'menuclose') { S.menu = false; render(); }
+    else if (a === 'insvote') {
+      const b = S.ins?.[el.dataset.key]?.bullets?.[Number(el.dataset.i)];
+      if (!b || typeof b === 'string') return;
+      const votes = insVotes(), v = votes[b.h] === Number(el.dataset.v) ? 0 : Number(el.dataset.v);
+      if (v) votes[b.h] = v; else delete votes[b.h];
+      localStorage.insVotes = JSON.stringify(votes); render();
+      api('/insights/feedback', { body: { tab: el.dataset.key.split('|')[0], h: b.h, t: b.t, vote: v } }).then(() => toast(v ? 'Thanks, noted for next time' : 'Vote removed')).catch((e) => toast(e.message));
+    }
     else if (a === 'insfold') { localStorage.insFold = insFold() ? '0' : '1'; render(); }
     else if (a === 'insrefresh') {
       const tab = el.dataset.tab, summary = insightSummary(tab), key = insKey(tab);

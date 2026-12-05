@@ -433,3 +433,8 @@ button.trow:hover, .row:hover { background: rgba(0,0,0,.025); }
 .period button { padding: 4px 10px; border-radius: 7px; color: var(--muted); }
 .period button:hover { background: rgba(255,255,255,.6); color: var(--ink); }
 .period .label { min-width: 64px; padding: 4px 6px; background: var(--card); border-radius: 7px; box-shadow: 0 1px 2px rgba(0,0,0,.06); font-weight: 550; }
+.ins-save { color: var(--r3); font-weight: 650; }
+.ins-vote { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: 1px; }
+.ins-vote button { font-size: 12px; padding: 1px 4px; border-radius: 6px; opacity: .35; filter: grayscale(1); }
+.ins-vote button:hover { opacity: .7; }
+.ins-vote button.on { opacity: 1; filter: none; background: var(--line); }
