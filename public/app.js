@@ -1003,6 +1003,7 @@ function openSheet(t) {
         <button class="btn" data-act="save">${isNew ? 'Log it' : pending ? 'Confirm' : 'Save'}</button>
         ${pending ? '<button class="btn ghost" data-act="skip" title="Transfers, card payments, etc.">Not spending</button>' : ''}
         ${!isNew && !pending ? '<button class="btn danger" data-act="delete">Delete</button>' : ''}
+        <button class="btn ghost" data-act="close">Cancel</button>
       </div>
     </div></div>`;
   };
