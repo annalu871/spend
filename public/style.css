@@ -192,28 +192,10 @@ label.f { display: block; font-size: 12px; color: var(--muted); margin: 14px 0 6
 .login .btn { width: 100%; margin-top: 10px; }
 .err { color: var(--r0); font-size: 13px; margin-top: 10px; min-height: 1em; }
 
-/* returns */
-.ret-list { display: grid; gap: 10px; margin-bottom: 18px; }
-.ret { background: var(--card, #fff); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
-.ret.urgent { border-color: var(--r0); }
-.ret.done { opacity: .65; }
-.ret-top { display: flex; gap: 10px; align-items: flex-start; }
-.ret-top .main { flex: 1; min-width: 0; }
-.ret-top .store { font-weight: 600; }
-.ret-top .sub { font-size: 13px; color: var(--muted); }
-.ret-top .amount { font-weight: 600; }
-.ret-top .x { color: var(--faint); font-size: 18px; padding: 0 4px; }
-.ret-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
-.ret-fields label span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
-.ret-fields .input { padding: 7px 10px; width: 100%; }
-.ret-fields b { font-weight: 600; color: var(--ink); }
-.ret-fields b.warn { color: var(--r0); }
-.ret-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+/* toggles (refunded, split) */
 .tog { font-size: 13px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: transparent; }
 .tog.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .tog.auto { background: #2f7d4f; border-color: #2f7d4f; color: #fff; }
-.sheet.qr { text-align: center; }
-.qr-img { display: block; max-width: 100%; width: 320px; margin: 12px auto; background: #fff; padding: 12px; border-radius: 12px; image-rendering: pixelated; }
 .muted { color: var(--muted); }
 
 /* sort */

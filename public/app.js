@@ -31,8 +31,8 @@ const applyTabNames = (names = {}) => ALL_TABS.forEach((t) => {
   t.hint = n.hint ?? TAB_DEFAULTS[t.id].hint;
 });
 const TRIP_IC = TRIPS_TAB.ic = svg('<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>');
-const MENU_VIEWS = ['inbox', 'all', 'trips', 'returns', 'settings'];
-const MENU_LABELS = { inbox: 'to review', all: 'all spending', trips: 'trips', returns: 'returns', settings: 'settings' };
+const MENU_VIEWS = ['inbox', 'all', 'trips', 'settings'];
+const MENU_LABELS = { inbox: 'to review', all: 'all spending', trips: 'trips', settings: 'settings' };
 const RATINGS = [['0', 'regret'], ['1', 'meh'], ['2', 'good'], ['3', 'worth it']];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -96,7 +96,7 @@ async function api(path, opts = {}) {
 
 // ---------- state ----------
 const now = new Date();
-const S = { data: null, view: localStorage.view || 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: localStorage.min20 === '1' };
+const S = { data: null, view: localStorage.view && localStorage.view !== 'returns' ? localStorage.view : 'home', round: ['exact', '5', '25', '100'].includes(localStorage.round) ? localStorage.round : '5', sel: null, mode: ['month', 'year', 'all'].includes(localStorage.mode) ? localStorage.mode : 'year', y: now.getFullYear(), m: now.getMonth(), cat: null, sort: ['new', 'cost', 'worth'].includes(localStorage.sort) ? localStorage.sort : 'new', min20: localStorage.min20 === '1' };
 const cats = () => S.data.categories;
 // the chip picked on each tab is remembered, e.g. food stays selected on moments
 const savedCats = () => { try { return JSON.parse(localStorage.cats || '{}'); } catch { return {}; } };
@@ -136,10 +136,9 @@ function step(dir) {
   render();
 }
 
-// Purchases being returned or already refunded leave their tag's list; they live on the returns page.
-const retFor = (id) => (S.data.returns || []).find((r) => r.tx_id === id);
+// Purchases refunded in full leave their tag's list (they still show in all spending).
 const bankRefunded = (t) => !!t.refunded && t.refunded >= t.paid;
-const outOfLog = (t) => !!retFor(t.id) || bankRefunded(t);
+const outOfLog = (t) => bankRefunded(t);
 
 // What a purchase cost you: the charge, less refunds, and only your share when you paid for friends.
 // t.paid keeps the charge itself; t.amount is what totals and rows use.
@@ -497,21 +496,19 @@ function render() {
   if (!S.data) return;
   const pending = S.data.transactions.filter((t) => t.status === 'pending');
   const toReview = pending.length + incToReview().length;
-  const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : S.view === 'returns' ? viewReturns() : S.view === 'trips' ? viewTrips() : S.view === 'all' ? viewAll() : S.view === 'home' ? viewHome() : S.view === 'income' ? viewIncome() : viewTab(S.view);
-  const openReturns = (S.data.returns || []).filter((r) => !r.dropped_off && !retPaid(r)).length;
+  const body = S.view === 'settings' ? viewSettings() : S.view === 'inbox' ? viewInbox(pending) : S.view === 'trips' ? viewTrips() : S.view === 'all' ? viewAll() : S.view === 'home' ? viewHome() : S.view === 'income' ? viewIncome() : viewTab(S.view);
   $('#app').innerHTML = `
     <div class="wrap">${body}</div>
-    ${S.view === 'settings' || S.view === 'returns' || S.view === 'income' || (S.view === 'trips' && !(S.trip && tripById(S.trip))) ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
+    ${S.view === 'settings' || S.view === 'income' || (S.view === 'trips' && !(S.trip && tripById(S.trip))) ? '' : S.sel ? selectBar() : '<button class="fab" data-act="new" aria-label="Log a purchase">+</button>'}
     <nav class="tabs"><div class="in">
       <button data-act="view" data-v="home" class="${S.view === 'home' ? 'on' : ''}"><span class="ic">${HOME_IC}</span>home</button>
       ${ALL_TABS.filter((t) => tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
-      <button data-act="menu" class="${inMenu(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${inMenu(S.view) ? esc(MENU_LABELS[S.view] && !ALL_TABS.some((t) => t.id === S.view) ? MENU_LABELS[S.view] : tabMeta(S.view).label) : 'more'}${toReview + openReturns ? `<span class="badge">${toReview + openReturns}</span>` : ''}</button>
+      <button data-act="menu" class="${inMenu(S.view) || S.menu ? 'on' : ''}" aria-expanded="${!!S.menu}"><span class="ic">☰</span>${inMenu(S.view) ? esc(MENU_LABELS[S.view] && !ALL_TABS.some((t) => t.id === S.view) ? MENU_LABELS[S.view] : tabMeta(S.view).label) : 'more'}${toReview ? `<span class="badge">${toReview}</span>` : ''}</button>
     </div></nav>
     ${S.menu ? `<div class="menu-scrim" data-act="menuclose"></div><div class="menupop" role="menu">
       <button data-act="view" data-v="inbox" class="${S.view === 'inbox' ? 'on' : ''}"><span class="ic">◌</span>to review${toReview ? `<span class="cnt">${toReview}</span>` : ''}</button>
       <button data-act="view" data-v="all" class="${S.view === 'all' ? 'on' : ''}"><span class="ic">≡</span>all spending</button>
       ${ALL_TABS.filter((t) => !tabFocus(t.id)).map((t) => `<button data-act="view" data-v="${t.id}" class="${S.view === t.id ? 'on' : ''}"><span class="ic">${t.ic}</span>${esc(t.label)}</button>`).join('')}
-      <button data-act="view" data-v="returns" class="${S.view === 'returns' ? 'on' : ''}"><span class="ic">↩︎</span>returns${openReturns ? `<span class="cnt">${openReturns}</span>` : ''}</button>
       <button data-act="view" data-v="settings" class="${S.view === 'settings' ? 'on' : ''}"><span class="ic">⚙︎</span>settings</button>
     </div>` : ''}`;
   const sa = $('[data-act=selall]');
@@ -670,7 +667,7 @@ function worthBox(rows, tabs) {
   return `<div class="worth" title="of the money on purchases you've rated">worth it<b class="num">${all ? `${Math.round((good / all) * 100)}%` : '—'}</b></div>`;
 }
 
-// every purchase in the period, across tabs, returns and refunds included
+// every purchase in the period, across tabs, refunds included
 function viewAll() {
   const all = S.data.transactions.filter(inView);
   const confirmed = all.filter((t) => t.status === 'confirmed');
@@ -705,86 +702,6 @@ function sortedList(list, showTab = false) {
     ? (a, b) => b.amount - a.amount || newest(a, b)
     : (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || b.amount - a.amount || newest(a, b);
   return `<div class="list">${[...list].sort(key).map((t) => rowHtml(t, showTab)).join('')}</div>`;
-}
-
-// ---------- returns ----------
-const RETURN_METHODS = ['FedEx', 'Whole Foods', 'UPS', 'UPS Store', 'USPS', "Kohl's", 'Amazon Locker', 'In store'];
-const retPaid = (r) => r.refund_amount != null || !!r.paid_manual;
-const daysLeft = (d) => Math.round((Date.parse(d + 'T12:00:00') - Date.parse(today() + 'T12:00:00')) / 864e5);
-function viewReturns() {
-  const all = S.data.returns || [];
-  const open = all.filter((r) => !retPaid(r)), done = all.filter(retPaid);
-  const bank = S.data.transactions.filter((t) => bankRefunded(t) && !retFor(t.id));
-  const card = (r) => {
-    const left = r.due_date ? daysLeft(r.due_date) : null;
-    const urgent = !r.dropped_off && left != null && left <= 3;
-    const dueTxt = left == null ? '' : r.dropped_off ? '' : left < 0 ? `${-left}d overdue` : left === 0 ? 'due today' : `${left}d left`;
-    const paid = r.refund_amount != null
-      ? `<span class="tog on auto" title="Found in your bank">refunded ${money(r.refund_amount, true)}${r.refund_amount < r.amount ? ' (part)' : ''} · ${shortDate(r.refund_date)}</span>`
-      : `<button class="tog ${r.paid_manual ? 'on' : ''}" data-act="retpaid" data-id="${r.id}" aria-pressed="${!!r.paid_manual}">${r.paid_manual ? 'paid ✓' : 'waiting for refund'}</button>`;
-    return `<div class="ret ${urgent ? 'urgent' : ''} ${retPaid(r) ? 'done' : ''}">
-      <div class="ret-top">
-        <div class="main" data-act="opentx" data-id="${r.tx_id}" role="button" tabindex="0" title="Edit purchase"><div class="store">${esc(r.item || r.store || r.raw)}</div>
-          <div class="sub">${esc(r.item ? r.store || r.raw : '')}${r.item ? ' · ' : ''}bought ${shortDate(r.date)}</div></div>
-        <div class="amount num">${money(r.amount, true)}</div>
-        <button class="x" data-act="retdel" data-id="${r.id}" aria-label="Not returning this">×</button>
-      </div>
-      <div class="ret-fields">
-        <label><span>return by ${dueTxt ? `<b class="${urgent ? 'warn' : ''}">${dueTxt}</b>` : ''}</span>
-          ${dayInput('', r.due_date, `data-act="retfield" data-f="due_date" data-id="${r.id}"`)}</label>
-        <label><span>how</span>
-          <input class="input" list="ret-methods" value="${esc(r.method)}" placeholder="FedEx, Whole Foods…" data-act="retfield" data-f="method" data-id="${r.id}"></label>
-      </div>
-      <div class="ret-actions">
-        <button class="tog ${r.dropped_off ? 'on' : ''}" data-act="retdrop" data-id="${r.id}" aria-pressed="${!!r.dropped_off}">${r.dropped_off ? 'dropped off ✓' : 'not dropped off'}</button>
-        ${paid}
-        ${r.gmail_id ? `<button class="btn small" data-act="retqr" data-id="${r.id}">QR code</button>`
-          : S.data.gmail?.connected ? `<button class="linkbtn" data-act="retfind" data-id="${r.id}">${r.gmail_checked ? 'look again in Gmail' : 'find in Gmail'}</button>` : ''}
-      </div>
-    </div>`;
-  };
-  return `
-    <div class="top"><h1>returns</h1></div>
-    <datalist id="ret-methods">${RETURN_METHODS.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
-    ${all.length || bank.length ? '' : `<div class="empty">Nothing to return.<br>Open a purchase and tap <b>to return</b> or <b>refunded</b>.</div>`}
-    ${open.length ? `<div class="ret-list">${open.map(card).join('')}</div>` : ''}
-    ${done.length ? `<div class="month-h"><span>refunded</span><span></span></div><div class="ret-list">${done.map(card).join('')}</div>` : ''}
-    ${bank.length ? `<div class="month-h"><span>refunded at the bank</span><span></span></div><div class="list">${bank.map((t) => rowHtml(t, true)).join('')}</div>` : ''}`;
-}
-let returnsBusy = false;
-// looks up return emails (QR code, return-by date, drop-off place) for returns that don't have one yet
-async function runReturns(loud, id = null) {
-  if (returnsBusy || !S.data?.gmail?.connected) return;
-  if (!id && !(S.data.returns || []).some((r) => !r.gmail_id && !retPaid(r) && (!r.gmail_checked || r.gmail_checked < today()))) return;
-  returnsBusy = true;
-  let found = 0;
-  try {
-    for (let i = 0; i < 30; i++) {
-      const r = await api('/returns/find', { body: id ? { id } : {} });
-      if (r.error) { if (loud) toast(r.error); break; }
-      found += r.found;
-      if (!r.remaining || !r.checked) break;
-    }
-    if (loud) toast(found ? `Found ${found} return email${found === 1 ? '' : 's'}` : 'No return email found yet');
-  } catch (err) { if (loud && err.message !== 'signed out') toast(err.message); }
-  finally { returnsBusy = false; }
-  await load();
-}
-async function openQr(id) {
-  const root = $('#sheet-root');
-  const close = () => { root.innerHTML = ''; root.onclick = null; };
-  root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet qr" role="dialog" aria-modal="true"><div class="grab"></div><p class="muted">Loading the email…</p></div></div>`;
-  root.onclick = (e) => { const b = e.target.closest('[data-act=close]'); if (b && (e.target === b || b.tagName === 'BUTTON')) close(); };
-  try {
-    const q = await api(`/returns/${id}/qr`);
-    if (q.error) throw new Error(q.error);
-    root.querySelector('.sheet').innerHTML = `<div class="grab"></div>
-      <h2>${esc(q.subject || 'Return')}</h2>
-      ${q.images.length ? q.images.map((src) => `<img class="qr-img" src="${esc(src)}" alt="Return code">`).join('')
-        : '<p class="muted">No QR image in this email. It may be a link or a PDF label. Open the email to see it.</p>'}
-      <div class="actions"><a class="btn ghost" href="${esc(q.link)}" target="_blank" rel="noopener">Open email in Gmail</a>
-        <button class="btn" data-act="close">Done</button></div>`;
-  } catch (err) { close(); toast(err.message); }
 }
 
 function viewInbox(pending) {
@@ -890,9 +807,7 @@ function rowHtml(t, showTab) {
   const back = t.my_share != null ? venmoFor(t.id).reduce((a, v) => a + v.amount, 0) : 0;
   const owed = t.my_share != null ? Math.max(0, t.paid - t.my_share) : 0;
   const money2 = (c) => money(c, true);
-  const rt = S.view !== 'returns' ? retFor(t.id) : null;
   const sub = [t.item ? t.store || t.raw : '', trip ? `✈ ${trip.name}` : '',
-    rt && rt.refund_amount == null ? (rt.paid_manual ? '↩︎ refunded' : '↩︎ to return') : '',
     t.refunded ? `refunded ${money2(t.refunded)}${t.refunded >= t.paid ? '' : ` of ${money2(t.paid)}`}` : '',
     t.my_share != null ? `split · paid ${money2(t.paid)} · ${back >= owed ? 'paid back ✓' : `${money2(back)} of ${money2(owed)} back`}` : '',
     t.note].filter(Boolean).join(' · ');
@@ -982,11 +897,9 @@ function openSheet(t) {
   const f = isNew
     ? { date: today(), store: '', item: '', amount: '', tab: TABS.some((x) => x.id === S.view) ? S.view : 'spaces', category_id: typeof S.cat === 'number' ? S.cat : null, rating: null, note: '', account_id: null }
     : { ...t, amount: (t.paid / 100).toFixed(2), share: t.my_share == null ? '' : (t.my_share / 100).toFixed(2), split: t.my_share != null, tab: t.tab || (catById(t.category_id)?.tab) || 'spaces' };
-  const ret0 = t ? retFor(t.id) : null;
   // refunded by hand = a refund row on the purchase (like one found in the bank); only those can be switched off here
-  const manualOn = !!t?.manual_refund || !!ret0?.paid_manual;
-  const autoRefund = !manualOn && !!(ret0?.refund_amount != null || (t && bankRefunded(t)));
-  f.ret = !!ret0 && !retPaid(ret0); // waiting to send back
+  const manualOn = !!t?.manual_refund;
+  const autoRefund = !manualOn && !!(t && bankRefunded(t));
   f.refundedOn = autoRefund || manualOn;
   if (!isNew && t.trip_id && !t.trip_set) f.tripSet = true; // saving keeps the guessed trip, unless you tap it off
   if (isNew && S.view === 'trips' && S.trip && tripById(S.trip)) { // logging from a trip: on that trip, dated inside it
@@ -1008,7 +921,6 @@ function openSheet(t) {
       <div class="seg rating" id="f-rate">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${v}<small>${l}</small></button>`).join('')}</div>
       ${splitBlock(t, f)}
       <div class="ret-togs">
-        <button type="button" class="tog ${f.ret ? 'on' : ''}" data-ret="1" aria-pressed="${f.ret}" ${autoRefund ? 'disabled' : ''}>${f.ret ? 'to return ✓' : 'to return'}</button>
         <button type="button" class="tog ${f.refundedOn ? 'on' : ''} ${autoRefund ? 'auto' : ''}" data-refunded="1" aria-pressed="${f.refundedOn}" ${autoRefund ? 'disabled title="Found in your bank"' : ''}>${f.refundedOn ? 'refunded ✓' : 'refunded'}</button>
       </div>
       <button type="button" class="more-toggle" data-more="1">${f.more ? 'Hide details' : `More details · ${f.store ? esc(f.store) + ' · ' : ''}${esc(showDay(f.date))}`}</button>
@@ -1046,8 +958,7 @@ function openSheet(t) {
     grab();
     if (b.dataset.more) { f.more = !f.more; return draw(); }
     // the two are either/or: waiting to send it back, or the money is back
-    if (b.dataset.ret) { f.ret = !f.ret; if (f.ret) f.refundedOn = false; return draw(); }
-    if (b.dataset.refunded) { f.refundedOn = !f.refundedOn; if (f.refundedOn) f.ret = false; return draw(); }
+    if (b.dataset.refunded) { f.refundedOn = !f.refundedOn; return draw(); }
     if (b.dataset.cat) { // tapping the chosen one again clears it
       const id = Number(b.dataset.cat); f.category_id = f.category_id === id ? null : id; f.tab = catById(f.category_id)?.tab || f.tab; return draw();
     }
@@ -1075,11 +986,8 @@ function openSheet(t) {
         let id = t?.id;
         if (isNew) id = (await api('/tx', { body: payload })).id;
         else await api('/tx/' + t.id, { method: 'PATCH', body: { ...payload, status: 'confirmed' } });
-        if (!autoRefund && id) { // to return lives in the returns list; refunded is a refund on the purchase itself
-          if (!ret0 && f.ret) await api('/returns', { body: { ids: [id] } });
-          if (f.refundedOn !== manualOn) await api(`/tx/${id}/refund`, { body: { on: f.refundedOn } });
-          if (ret0 && !f.ret && !f.refundedOn) await api('/returns/' + ret0.id, { method: 'DELETE' });
-        }
+        // refunded = a refund on the purchase itself, the same as one found in the bank
+        if (!autoRefund && id && f.refundedOn !== manualOn) await api(`/tx/${id}/refund`, { body: { on: f.refundedOn } });
         toast(isNew ? 'Logged' : pending ? 'Confirmed · learned' : 'Saved');
       } else if (b.dataset.act === 'skip') {
         await api('/tx/' + t.id, { method: 'PATCH', body: { status: 'ignored' } });
@@ -1285,28 +1193,6 @@ document.addEventListener('click', async (e) => {
     else if (a === 'pick') { const id = Number(el.dataset.id); S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); render(); }
     else if (a === 'selall') { const ids = visibleIds(); const allOn = ids.every((id) => S.sel.has(id)); ids.forEach((id) => (allOn ? S.sel.delete(id) : S.sel.add(id))); render(); }
     else if (a === 'bulktag') openBulkSheet([...S.sel]);
-    else if (a === 'bulkreturn') {
-      const ids = [...S.sel];
-      await api('/returns', { body: { ids } }); S.sel = null;
-      toast(`Added ${ids.length} to returns`); await load();
-      runReturns(false);
-    }
-    else if (a === 'retdrop') {
-      const r = S.data.returns.find((x) => x.id === Number(el.dataset.id));
-      r.dropped_off = r.dropped_off ? 0 : 1; render();
-      await api('/returns/' + r.id, { method: 'PATCH', body: { dropped_off: r.dropped_off } });
-    }
-    else if (a === 'retpaid') { // marks the purchase refunded, the same as a refund found in the bank
-      const r = S.data.returns.find((x) => x.id === Number(el.dataset.id));
-      await api(`/tx/${r.tx_id}/refund`, { body: { on: !retPaid(r) } }); toast(retPaid(r) ? 'Refund removed' : 'Marked refunded'); await load();
-    }
-    else if (a === 'retdel') {
-      const r = S.data.returns.find((x) => x.id === Number(el.dataset.id));
-      if (!confirm(`Take "${r.item || r.store}" off returns?`)) return;
-      await api('/returns/' + r.id, { method: 'DELETE' }); await load();
-    }
-    else if (a === 'retqr') openQr(Number(el.dataset.id));
-    else if (a === 'retfind') { el.disabled = true; el.textContent = 'Looking…'; await runReturns(true, Number(el.dataset.id)); }
     else if (a === 'bulkskip') {
       const ids = [...S.sel];
       if (!confirm(`Hide ${ids.length} as not spending?`)) return;
@@ -1410,13 +1296,6 @@ document.addEventListener('change', async (e) => {
   if (e.target.id === 'imp-tab') fillImportCats();
   if (e.target.id === 'imp-file' && e.target.files[0]) runImport(e.target.files[0]);
   if (e.target.id === 'bimp-file' && e.target.files[0]) runBankImport(e.target.files[0]);
-  if (e.target.dataset.act === 'retfield') {
-    const { id, f } = e.target.dataset; let v = e.target.value.trim();
-    if (f === 'due_date') { v = parseDay(v); if (v === null) return toast('Dates should look like 11/3/2026'); }
-    const r = S.data.returns.find((x) => x.id === Number(id));
-    try { await api('/returns/' + id, { method: 'PATCH', body: { [f]: v } }); r[f] = f === 'due_date' ? v || null : v; if (f === 'due_date') render(); }
-    catch (err) { toast(err.message); }
-  }
   if (e.target.dataset.act === 'renametab') {
     const { tab, f } = e.target.dataset; const v = e.target.value.trim();
     if (f === 'label' && !v) { e.target.value = tabMeta(tab).label; return; }
@@ -1506,6 +1385,5 @@ load().then(() => {
   // catch up on receipts the daily sync didn't get to; loud right after connecting
   runGmail(gmailReturn === 'connected');
   runVenmo();
-  runReturns(false);
   runGuess();
 }).catch(() => {});

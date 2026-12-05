@@ -526,7 +526,6 @@ async function amazonParse(env, text) {
   return { orders };
 }
 
-// ---------- returns ----------
 // A refund is a bank credit (negative amount) from the same merchant, on or after the purchase,
 // for no more than was paid. Exact amounts win; otherwise the largest one that fits (partial refund).
 
@@ -719,122 +718,6 @@ Reply with only a JSON array listing just the purchases that belong to a trip, n
 }
 const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 
-async function matchRefunds(env) {
-  const { results: open } = await env.DB.prepare(
-    'SELECT r.id rid, t.date, t.store, t.raw, t.amount FROM returns r JOIN transactions t ON t.id=r.tx_id WHERE r.refund_tx_id IS NULL AND r.paid_manual=0 ORDER BY t.date'
-  ).all();
-  if (!open.length) return;
-  const { results: credits } = await env.DB.prepare(
-    'SELECT id,date,store,raw,amount FROM transactions WHERE amount<0 AND date>=? AND id NOT IN (SELECT refund_tx_id FROM returns WHERE refund_tx_id IS NOT NULL)'
-  ).bind(open[0].date).all();
-  const used = new Set();
-  const stmts = [];
-  for (const t of open) {
-    const words = merchantWords(t);
-    const fits = credits.filter((c) => !used.has(c.id) && c.date >= t.date && -c.amount <= t.amount &&
-      tokens(`${c.store} ${c.raw}`).some((w) => words.includes(w)));
-    const pick = fits.find((c) => -c.amount === t.amount) || fits.sort((a, b) => a.amount - b.amount)[0];
-    if (pick) { used.add(pick.id); stmts.push(env.DB.prepare('UPDATE returns SET refund_tx_id=? WHERE id=?').bind(pick.id, t.rid)); }
-  }
-  if (stmts.length) await env.DB.batch(stmts);
-}
-
-const RETURN_BATCH = 3; // returns looked up in Gmail per request (~12 outside calls each)
-const RETURN_TODO = "FROM returns r JOIN transactions t ON t.id=r.tx_id WHERE r.gmail_id IS NULL AND r.refund_tx_id IS NULL AND r.paid_manual=0 AND (r.gmail_checked IS NULL OR r.gmail_checked < date('now'))";
-
-// Finds the merchant's return email (the one with the drop-off QR code or label) for a purchase,
-// preferring one that names the item, and reads the return-by date and drop-off place from it.
-async function returnLookup(env, token, t) {
-  const words = merchantWords(t);
-  if (!words.length) return null;
-  const day = Date.parse(t.date + 'T12:00:00Z') / 1000;
-  const q = `after:${day - 86400} (${words.map((w) => `"${w}"`).join(' OR ')}) (return OR returns OR "drop off" OR "drop-off") (qr OR "qr code" OR label OR "return code" OR "drop off" OR "drop-off")`;
-  const auth = { authorization: `Bearer ${token}` };
-  const list = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=8&q=${encodeURIComponent(q)}`, { headers: auth });
-  if (!list.ok) throw new Error(`Gmail search failed (${list.status})`);
-  const ids = ((await list.json()).messages || []).map((m) => m.id);
-  const itemWords = tokens(t.item);
-  let best = null;
-  for (const id of ids) {
-    const msg = await (await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`, { headers: auth })).json();
-    const hdr = (n) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
-    const text = emailText(msg.payload).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim() || msg.snippet || '';
-    if (!emailIsMerchant(words, hdr('from'), hdr('subject'), text)) continue;
-    const low = `${hdr('subject')} ${text}`.toLowerCase();
-    const score = itemWords.filter((w) => low.includes(w)).length * 10 + (/qr/.test(low) ? 3 : 0) + (/label/.test(low) ? 1 : 0);
-    if (!best || score > best.score) best = { id, score, from: hdr('from'), subject: hdr('subject'), date: hdr('date'), text };
-  }
-  if (!best) return null;
-  let text = best.text;
-  if (text.length > 4000) text = text.slice(0, 4000);
-  const out = await env.AI.run(AI_MODEL, {
-    messages: [
-      { role: 'system', content: 'You read return emails. Reply with only JSON, no other text: {"return_by":"YYYY-MM-DD" or null,"drop_off":"where or how to send it back, 1 to 3 words, e.g. Whole Foods, UPS Store, FedEx, Kohl\'s, USPS, Amazon Locker" or null}. return_by is the last day to drop it off or ship it.' },
-      { role: 'user', content: `Email date: ${best.date}\nFrom: ${best.from}\nSubject: ${best.subject}\n\n${text}` },
-    ],
-    max_tokens: 60,
-  });
-  const res = out?.response ?? out?.choices?.[0]?.message?.content;
-  let info = typeof res === 'object' && res ? res : null;
-  if (!info) { const m = String(res || '').match(/\{[\s\S]*\}/); try { info = m ? JSON.parse(m[0]) : {}; } catch { info = {}; } }
-  const due = /^\d{4}-\d{2}-\d{2}$/.test(info.return_by || '') && info.return_by >= t.date ? info.return_by : null;
-  const how = typeof info.drop_off === 'string' && !/^null$/i.test(info.drop_off) ? info.drop_off.trim().slice(0, 30) : '';
-  return { gmail_id: best.id, due, how };
-}
-
-async function returnsFind(env, onlyId = null) {
-  if (!gid(env) || !(await getSetting(env, 'gmail_refresh'))) return { error: 'Connect Gmail in settings to find return emails' };
-  const token = await gmailToken(env);
-  const { results } = onlyId
-    ? await env.DB.prepare('SELECT r.id rid, t.date, t.store, t.raw, t.item FROM returns r JOIN transactions t ON t.id=r.tx_id WHERE r.id=?').bind(onlyId).all()
-    : await env.DB.prepare(`SELECT r.id rid, t.date, t.store, t.raw, t.item ${RETURN_TODO} ORDER BY r.id DESC LIMIT ${RETURN_BATCH}`).all();
-  const found = await Promise.all(results.map((t) => returnLookup(env, token, t).then((f) => ({ t, f }), (e) => ({ t, err: e.message }))));
-  const stmts = found.filter((x) => !x.err).map(({ t, f }) => env.DB.prepare(
-    "UPDATE returns SET gmail_checked=date('now'), gmail_id=COALESCE(?,gmail_id), due_date=COALESCE(due_date,?), method=CASE WHEN method='' THEN ? ELSE method END WHERE id=?"
-  ).bind(f?.gmail_id || null, f?.due || null, f?.how || '', t.rid));
-  if (stmts.length) await env.DB.batch(stmts);
-  const left = await env.DB.prepare(`SELECT COUNT(*) n ${RETURN_TODO}`).first();
-  const failed = found.find((x) => x.err);
-  return { checked: stmts.length, found: found.filter((x) => x.f).length, remaining: onlyId ? 0 : left.n, error: failed && !stmts.length ? failed.err : undefined };
-}
-
-// Images from the return email: attached/inline images, plus linked images that look like a QR code.
-async function returnQr(env, gmailId) {
-  const token = await gmailToken(env);
-  if (!token) return { error: 'Gmail is not connected' };
-  const auth = { authorization: `Bearer ${token}` };
-  const msg = await (await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${gmailId}?format=full`, { headers: auth })).json();
-  if (msg.error) return { error: 'That email is no longer in Gmail' };
-  const parts = [];
-  const walk = (p) => { if (!p) return; parts.push(p); (p.parts || []).forEach(walk); };
-  walk(msg.payload);
-  const hdr = (p, n) => (p.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
-  const imgs = parts.filter((p) => /^image\//.test(p.mimeType) && (p.body?.size || 0) > 800);
-  // prefer images named like a QR/barcode; otherwise the biggest few (logos are small)
-  imgs.sort((a, b) => (/qr|code|barcode/i.test(b.filename) - /qr|code|barcode/i.test(a.filename)) || (b.body.size - a.body.size));
-  const images = [];
-  for (const p of imgs.slice(0, 3)) {
-    let data = p.body.data;
-    if (!data && p.body.attachmentId) {
-      const a = await (await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${gmailId}/attachments/${p.body.attachmentId}`, { headers: auth })).json();
-      data = a.data;
-    }
-    if (data) images.push(`data:${p.mimeType};base64,${data.replace(/-/g, '+').replace(/_/g, '/')}`);
-  }
-  const html = parts.find((p) => p.mimeType === 'text/html' && p.body?.data);
-  if (html) {
-    for (const tag of b64url(html.body.data).match(/<img\b[^>]*>/gi) || []) {
-      const src = (tag.match(/\ssrc=["']([^"']+)["']/i) || [])[1] || '';
-      if (/^https:\/\//.test(src) && /qr|barcode|returncode|return_code/i.test(tag) && images.length < 4) images.push(src.replace(/&amp;/g, '&'));
-    }
-  }
-  return {
-    images,
-    subject: hdr(msg.payload || {}, 'subject'),
-    link: `https://mail.google.com/mail/u/0/#all/${msg.threadId || gmailId}`,
-  };
-}
-
 // ---------- API ----------
 async function api(req, env, url) {
   const path = url.pathname.replace(/^\/api/, '');
@@ -893,19 +776,13 @@ async function api(req, env, url) {
     const gm = Object.fromEntries((await env.DB.prepare("SELECT key,value FROM settings WHERE key IN ('gmail_refresh','gmail_email','gmail_error')").all()).results.map((r) => [r.key, r.value]));
     const gmail = { ready: !!(gid(env) && gsecret(env)), connected: !!gm.gmail_refresh, email: gm.gmail_email || '', error: gm.gmail_error || '' };
     const tabs = JSON.parse((await getSetting(env, 'tabs')) || '{}');
-    await matchRefunds(env);
     await matchPurchaseRefunds(env);
     await matchVenmo(env);
-    const returns = (await env.DB.prepare(
-      'SELECT r.id, r.tx_id, r.due_date, r.method, r.dropped_off, r.paid_manual, r.gmail_id, r.gmail_checked, r.created_at, ' +
-      't.date, t.store, t.item, t.raw, t.amount, rt.date refund_date, -rt.amount refund_amount ' +
-      'FROM returns r JOIN transactions t ON t.id=r.tx_id LEFT JOIN transactions rt ON rt.id=r.refund_tx_id ORDER BY r.due_date IS NULL, r.due_date, r.id'
-    ).all()).results;
     const trips = (await env.DB.prepare('SELECT id, name, start_date, end_date, done FROM trips ORDER BY start_date DESC, id DESC').all()).results;
     const venmo = (await env.DB.prepare("SELECT gmail_id id, date, name, amount, note, tx_id FROM venmo WHERE dir='in' AND date>=date('now','-400 days') ORDER BY date DESC").all()).results;
     // money in (credits that aren't matched refunds); the app leaves out card payments and transfers
     const incoming = (await env.DB.prepare("SELECT t.id, t.date, t.store, t.raw, -t.amount amount, t.account_id, t.category_id, a.balance acct_balance FROM transactions t LEFT JOIN accounts a ON a.id=t.account_id WHERE t.amount<0 AND t.refund_of IS NULL ORDER BY t.date DESC").all()).results;
-    return json({ incoming, categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, returns, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
+    return json({ incoming, categories: cats.results, accounts: accts.results, transactions: txs.results, connected: !!conn, lastSync: last ? Number(last) : null, gmail, tabs, trips, venmo, venmoChecked: (await getSetting(env, 'venmo_page')) != null, guessNotes: await guessNotes(env) });
   }
 
   // --- transactions ---
@@ -1010,36 +887,6 @@ async function api(req, env, url) {
       env.DB.prepare("UPDATE transactions SET status='ignored', skip_suggested=0 WHERE status='pending' AND skip_suggested=1"),
     ]);
     await resuggest(env);
-    return json({ ok: true });
-  }
-
-  // --- returns ---
-  if (path === '/returns' && method === 'POST') {
-    const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger).slice(0, 200);
-    if (!ids.length) return bad('Pick some purchases');
-    const paid = body.paid ? 1 : 0; // paid: already refunded (logged from the purchase sheet)
-    await env.DB.batch(ids.map((id) => env.DB.prepare('INSERT INTO returns(tx_id, paid_manual) SELECT id, ? FROM transactions WHERE id=? ON CONFLICT(tx_id) DO NOTHING').bind(paid, id)));
-    await matchRefunds(env);
-    return json({ ok: true, added: ids.length });
-  }
-  if (path === '/returns/find' && method === 'POST') return json(await returnsFind(env, body.id ? Number(body.id) : null));
-  if ((m = path.match(/^\/returns\/(\d+)\/qr$/)) && method === 'GET') {
-    const r = await env.DB.prepare('SELECT gmail_id FROM returns WHERE id=?').bind(Number(m[1])).first();
-    if (!r?.gmail_id) return bad('No return email found for this one yet');
-    return json(await returnQr(env, r.gmail_id));
-  }
-  if ((m = path.match(/^\/returns\/(\d+)$/)) && method === 'PATCH') {
-    const sets = [], vals = [];
-    if ('due_date' in body) { sets.push('due_date=?'); vals.push(/^\d{4}-\d{2}-\d{2}$/.test(body.due_date || '') ? body.due_date : null); }
-    if ('method' in body) { sets.push('method=?'); vals.push(String(body.method || '').trim().slice(0, 30)); }
-    if ('dropped_off' in body) { sets.push('dropped_off=?'); vals.push(body.dropped_off ? 1 : 0); }
-    if ('paid_manual' in body) { sets.push('paid_manual=?'); vals.push(body.paid_manual ? 1 : 0); }
-    if (!sets.length) return bad('Nothing to change');
-    await env.DB.prepare(`UPDATE returns SET ${sets.join(',')} WHERE id=?`).bind(...vals, Number(m[1])).run();
-    return json({ ok: true });
-  }
-  if ((m = path.match(/^\/returns\/(\d+)$/)) && method === 'DELETE') {
-    await env.DB.prepare('DELETE FROM returns WHERE id=?').bind(Number(m[1])).run();
     return json({ ok: true });
   }
 
@@ -1226,7 +1073,6 @@ export default {
     // one batch a day here; the app works through the rest when it syncs
     if (await getSetting(env, 'gmail_refresh')) {
       await gmailMatch(env).catch((e) => console.error('gmail', e));
-      await returnsFind(env).catch((e) => console.error('returns', e)); // return emails can arrive days later
     }
   },
 };
