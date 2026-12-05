@@ -292,6 +292,15 @@ function amazonSection() {
     </div>`;
 }
 
+// ---------- sheets ----------
+// A sheet redraws its whole content on every tap; keep where it was scrolled and don't replay the slide-in.
+function keepScroll(root) {
+  const old = root.querySelector('.sheet');
+  keepScroll.again = old ? 'still' : '';
+  if (old) { const top = old.scrollTop; queueMicrotask(() => { const n = root.querySelector('.sheet'); if (n) n.scrollTop = top; }); }
+  return keepScroll.again;
+}
+
 // ---------- multi-select ----------
 const selectBtn = () => `<button class="linkbtn" data-act="select">${S.sel ? 'done' : 'select'}</button>`;
 const visibleIds = () => [...document.querySelectorAll('#app .row[data-id]')].map((r) => Number(r.dataset.id));
@@ -311,6 +320,10 @@ function catPicker(selected) {
   return `<div class="catpick">${TABS.map((x) => `<div class="cg"><div class="cg-h">${esc(x.label)}</div><div class="seg">${catsFor(x.id).map((c) =>
     `<button type="button" data-cat="${c.id}" class="${selected === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}<button type="button" data-newcat="${x.id}" class="newcat" aria-label="New ${esc(x.label)} category">+</button></div></div>`).join('')}</div>`;
 }
+function catPickerTabbed(selected, tab) {
+  return `<div class="tabpick">${TABS.map((x) => `<button type="button" data-picktab="${x.id}" class="${x.id === tab ? 'on' : ''}">${esc(x.label)}${catById(selected)?.tab === x.id && x.id !== tab ? ' •' : ''}</button>`).join('')}</div>
+    <div class="seg catseg">${catsFor(tab).map((c) => `<button type="button" data-cat="${c.id}" class="${selected === c.id ? 'on' : ''}">${esc(c.name)}</button>`).join('')}<button type="button" data-newcat="${tab}" class="newcat" aria-label="New ${esc(tabMeta(tab).label)} category">+</button></div>`;
+}
 async function newCategory(tab) {
   const name = prompt(`New ${tabMeta(tab).label} category`);
   if (!name?.trim()) return null;
@@ -326,15 +339,14 @@ function openBulkSheet(ids) {
   const onTrip = picked.filter((t) => t.trip_id).length;
   const root = $('#sheet-root');
   const draw = () => {
-    root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
-      <div class="grab"></div>
+    root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
+      <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
       <h2>Tag ${ids.length} purchase${ids.length === 1 ? '' : 's'}</h2>
       ${catPicker(f.category_id)}
       ${openTrips().length ? `<div class="bulktrip">${tripPicker(tripsNear(today(), -1).slice(0, 8), -1)}</div>` : ''}
       <div class="actions rm">
         <button class="btn ghost" data-act="untag" ${tagged ? '' : 'disabled'}>Remove tag</button>
         <button class="btn ghost" data-act="untrip" ${onTrip ? '' : 'disabled'}>Remove trip</button>
-        <button class="btn ghost" data-act="close">Cancel</button>
       </div>
     </div></div>`;
   };
@@ -440,8 +452,8 @@ function viewTrips() {
 function openIncomeSheet(r) {
   const root = $('#sheet-root');
   const cs = catsFor('income');
-  root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
-    <div class="grab"></div>
+  root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
+    <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
     <h2>${esc(r.store || r.raw || 'Deposit')}</h2>
     <div class="sub">${shortDate(r.date)} · ${show(r.amount)}</div>
     ${cs.length ? `<div class="cg"><div class="cg-h">category</div><div class="seg">
@@ -463,8 +475,8 @@ function openIncomeSheet(r) {
 }
 function openTripSheet(tr) {
   const root = $('#sheet-root');
-  root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
-    <div class="grab"></div>
+  root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
+    <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
     <h2>${tr ? 'Edit trip' : 'New trip'}</h2>
     <input class="input" id="t-name" value="${esc(tr?.name || '')}" placeholder="where? (Lisbon, Tahoe…)" aria-label="trip name">
     <div class="grid2">
@@ -1016,35 +1028,37 @@ function openSheet(t) {
 
   const root = $('#sheet-root');
   const draw = () => {
-    root.innerHTML = `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true">
-      <div class="grab"></div>
+    root.innerHTML = `<div class="scrim ${keepScroll(root)}" data-act="close"><div class="sheet ${keepScroll.again}" role="dialog" aria-modal="true">
+      <div class="grab"></div><button type="button" class="sheet-x" data-act="close" aria-label="Close">×</button>
       <h2>${isNew ? 'Log a purchase' : pending ? 'Review' : 'Edit'}</h2>
       ${t?.raw ? `<div class="rawdesc">${esc(t.raw)}</div>` : ''}
-      <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
-      <input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?" aria-label="item">
-      ${catPicker(f.category_id)}
-      ${(() => { const near = tripsNear(f.date, f.trip_id); return near.length ? tripPicker(near, f.trip_id) : ''; })()}
-      <label class="f">worth it?</label>
-      <div class="seg rating" id="f-rate">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${v}<small>${l}</small></button>`).join('')}</div>
-      ${splitBlock(t, f)}
-      <div class="ret-togs">
-        <button type="button" class="tog ${f.refundedOn ? 'on' : ''} ${autoRefund ? 'auto' : ''}" data-refunded="1" aria-pressed="${f.refundedOn}" ${autoRefund ? 'disabled title="Found in your bank"' : ''}>${f.refundedOn ? 'refunded ✓' : 'refunded'}</button>
+      <div class="amtrow">
+        <input class="input amount-input num" id="f-amount" inputmode="decimal" placeholder="$0" value="${f.amount ? '$' + esc(f.amount) : ''}">
+        <input class="input" id="f-item" value="${esc(f.item)}" placeholder="what was it?" aria-label="item">
       </div>
-      <button type="button" class="more-toggle" data-more="1">${f.more ? 'Hide details' : `More details · ${f.store ? esc(f.store) + ' · ' : ''}${esc(showDay(f.date))}`}</button>
+      ${catPickerTabbed(f.category_id, f.pickTab || catById(f.category_id)?.tab || f.tab)}
+      ${(() => { const near = tripsNear(f.date, f.trip_id); return near.length ? tripPicker(near, f.trip_id) : ''; })()}
+      <div class="seg rating rate1" id="f-rate" role="group" aria-label="worth it?">${RATINGS.map(([v, l]) => `<button type="button" data-rate="${v}" class="r${v} ${String(f.rating) === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="ret-togs">
+        <button type="button" class="tog ${f.split ? 'on' : ''}" data-split="1" aria-pressed="${!!f.split}">split</button>
+        <button type="button" class="tog ${f.refundedOn ? 'on' : ''} ${autoRefund ? 'auto' : ''}" data-refunded="1" aria-pressed="${f.refundedOn}" ${autoRefund ? 'disabled title="Found in your bank"' : ''}>${f.refundedOn ? 'refunded ✓' : 'refunded'}</button>
+        <button type="button" class="tog ${f.more ? 'on' : ''}" data-more="1" aria-expanded="${!!f.more}">${f.more ? 'details ▴' : `${f.store ? esc(f.store) + ' · ' : ''}${esc(showDay(f.date))} ▾`}</button>
+      </div>
+      ${f.split ? splitBlock(t, f) : ''}
       <div class="more" ${f.more ? '' : 'hidden'}>
         <div class="grid2">
           <div><label class="f">store</label><input class="input" id="f-store" value="${esc(f.store)}" placeholder="Amazon"></div>
           <div><label class="f">date</label>${dayInput('f-date', f.date)}</div>
         </div>
-        <label class="f">account</label>
-        <select class="input" id="f-acct"><option value="">—</option>${S.data.accounts.map((a) => `<option value="${esc(a.id)}" ${f.account_id === a.id ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select>
-        <label class="f">note</label><input class="input" id="f-note" value="${esc(f.note)}" placeholder="optional">
+        <div class="grid2">
+          <div><label class="f">account</label><select class="input" id="f-acct"><option value="">—</option>${S.data.accounts.map((a) => `<option value="${esc(a.id)}" ${f.account_id === a.id ? 'selected' : ''}>${esc(acctLabel(a))}</option>`).join('')}</select></div>
+          <div><label class="f">note</label><input class="input" id="f-note" value="${esc(f.note)}" placeholder="optional"></div>
+        </div>
       </div>
       <div class="actions">
         <button class="btn" data-act="save">${isNew ? 'Log it' : pending ? 'Confirm' : 'Save'}</button>
         ${pending ? '<button class="btn ghost" data-act="skip" title="Transfers, card payments, etc.">Not spending</button>' : ''}
         ${!isNew && !pending ? '<button class="btn danger" data-act="delete">Delete</button>' : ''}
-        <button class="btn ghost" data-act="close">Cancel</button>
       </div>
     </div></div>`;
   };
@@ -1064,6 +1078,7 @@ function openSheet(t) {
     if (b.dataset.act === 'close') return close();
     grab();
     if (b.dataset.more) { f.more = !f.more; return draw(); }
+    if (b.dataset.picktab) { f.pickTab = b.dataset.picktab; return draw(); }
     // the two are either/or: waiting to send it back, or the money is back
     if (b.dataset.refunded) { f.refundedOn = !f.refundedOn; return draw(); }
     if (b.dataset.cat) { // tapping the chosen one again clears it
@@ -1074,7 +1089,7 @@ function openSheet(t) {
     if (b.dataset.rate) { f.rating = String(f.rating) === b.dataset.rate ? null : Number(b.dataset.rate); return draw(); }
     if (b.dataset.newcat) {
       const c = await newCategory(b.dataset.newcat).catch((err) => { toast(err.message); return null; });
-      if (c) { f.category_id = c.id; f.tab = c.tab; } return draw();
+      if (c) { f.category_id = c.id; f.tab = c.tab; f.pickTab = c.tab; } return draw();
     }
     try {
       if (b.dataset.act === 'save') {
